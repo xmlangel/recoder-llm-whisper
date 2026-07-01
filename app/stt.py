@@ -10,7 +10,10 @@
 """
 from __future__ import annotations
 
+import json
+import re
 import threading
+import urllib.request
 
 # 드롭다운 값 → 실제 HuggingFace 리포
 QWEN_REPOS = {
@@ -40,42 +43,77 @@ def _qwen_session(repo: str):
     return s
 
 
+# 번역/자동 모드는 전사 시 언어 자동 감지
+_AUTO_MODES = ("auto", "bilingual", "ko2en", "en2ko")
+
+
 def _whisper_lang(language):
-    # auto/bilingual 은 언어 자동 감지로 전사
-    return None if language in ("auto", "bilingual") else (language or "ko")
+    return None if language in _AUTO_MODES else (language or "ko")
 
 
-# ── 한↔영 번역 (작은 LLM, 병기 출력) ───────────────────────────
-TRANS_MODEL = "mlx-community/Qwen2.5-3B-Instruct-4bit"
-_trans = {"model": None, "tok": None}
-_trans_lock = threading.Lock()
+# ── 한↔영 번역 (Ollama translategemma — 전용 모델, 빠름) ────────────
+TRANS_MODEL = "translategemma:latest"
+OLLAMA_URL = "http://localhost:11434/api/generate"
+_CJK = re.compile(r"[一-鿿㐀-䶿]")  # 한국어 줄에 섞이는 중국어 한자 제거용
 
 
-def translate_bilingual(text: str) -> str:
-    """한 줄을 '한국어: ...\\n영어: ...' 병기로 변환. 실패 시 원문 반환."""
+def _src_lang(text: str) -> str:
+    return "Korean" if re.search(r"[가-힣]", text) else "English"
+
+
+def _ollama_translate(text: str, src: str, tgt: str) -> str:
+    # "translation engine, return only the translation" → 옵션·설명 없이 단일 번역
+    data = json.dumps({
+        "model": TRANS_MODEL,
+        "prompt": (f"You are a translation engine. Return only the {tgt} translation "
+                   f"of the input, nothing else. No options, no explanation.\n"
+                   f"Input: {text}"),
+        "stream": False,
+        "options": {"temperature": 0},
+        "keep_alive": "30m",  # 모델을 메모리에 유지(첫 호출 후 빠름)
+    }).encode()
+    req = urllib.request.Request(
+        OLLAMA_URL, data=data, headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        return json.loads(r.read()).get("response", "").strip()
+
+
+def translate_to(text: str, target: str) -> str:
+    """문장을 target('ko'|'en') 한 언어로만 번역. 실패/동일언어면 원문 반환."""
     text = (text or "").strip()
     if not text:
         return ""
+    tgt = "Korean" if target == "ko" else "English"
+    src = _src_lang(text)
+    if src == tgt:
+        return text  # 이미 목표 언어
     try:
-        with _trans_lock:
-            if _trans["model"] is None:
-                from mlx_lm import load
-                _trans["model"], _trans["tok"] = load(TRANS_MODEL)
-            from mlx_lm import generate
-            tok = _trans["tok"]
-            prompt = (
-                "다음 문장을 한국어와 영어로 번역해 아래 형식으로만 출력해. "
-                "한국어는 순수 한국어로만 쓰고 한자나 중국어를 절대 쓰지 마. "
-                "다른 설명은 쓰지 마.\n"
-                "한국어: <한국어 번역>\n영어: <English translation>\n\n"
-                "문장: " + text)
-            p = tok.apply_chat_template(
-                [{"role": "user", "content": prompt}], add_generation_prompt=True)
-            out = generate(_trans["model"], tok, prompt=p,
-                           max_tokens=200, verbose=False)
-        return out.strip() or text
+        out = _ollama_translate(text, src, tgt)
+        if target == "ko":
+            out = _CJK.sub("", out)
+        return out or text
     except Exception:
-        return text  # 번역 실패해도 원문은 보존
+        return text
+
+
+def translate_bilingual(text: str) -> str:
+    """'한국어: ...\\n영어: ...' 병기. 원문 언어를 감지해 반대편만 번역."""
+    text = (text or "").strip()
+    if not text:
+        return ""
+    if _src_lang(text) == "Korean":
+        ko, en = text, translate_to(text, "en")
+    else:
+        en, ko = text, translate_to(text, "ko")
+    return f"한국어: {ko}\n영어: {en}"
+
+
+def warmup_translation():
+    """translategemma 를 미리 로드(첫 줄 지연 방지). 실패 무시."""
+    try:
+        _ollama_translate("안녕하세요", "Korean", "English")
+    except Exception:
+        pass
 
 
 def transcribe(audio_path, *, model=None, language="ko",
@@ -87,7 +125,7 @@ def transcribe(audio_path, *, model=None, language="ko",
     """
     if is_qwen(model):
         repo = QWEN_REPOS.get(str(model).lower(), QWEN_REPOS["qwen3-asr-0.6b"])
-        lang = None if language in (None, "auto", "bilingual") else _QWEN_LANG.get(language, "Korean")
+        lang = None if (language is None or language in _AUTO_MODES) else _QWEN_LANG.get(language, "Korean")
 
         def _run():
             return _qwen_session(repo).transcribe(

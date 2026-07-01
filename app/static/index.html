@@ -222,14 +222,6 @@
   </div>
 </nav>
 
-<header class="hero">
-  <h1 data-i18n="hero_h1">Meeting Minutes Pipeline</h1>
-  <p data-i18n="hero_p">mlx-whisper transcribe → pyannote diarize → mlx-lm summarize.</p>
-  <div class="chips">
-    <span data-i18n="chip_diar">Diarization</span><span data-i18n="chip_llm">LLM summary</span>
-  </div>
-</header>
-
 <main>
   <!-- 좌측: 녹음 + 업로드 + 작업 목록 -->
   <section>
@@ -246,6 +238,8 @@
             <option value="en" data-i18n="lang_en">English</option>
             <option value="auto" data-i18n="lang_auto">Auto-detect</option>
             <option value="bilingual" data-i18n="lang_bi">🌐 한+영 번역 병기</option>
+            <option value="ko2en" data-i18n="lang_ko2en">🌐 한국어→영어 번역</option>
+            <option value="en2ko" data-i18n="lang_en2ko">🌐 영어→한국어 번역</option>
           </select>
         </label>
         <label class="check" style="margin-top:0"><input type="checkbox" id="rec-sys" checked>
@@ -298,8 +292,8 @@
       </div>
       <label class="field"><span data-i18n="llm_label">Summary LLM</span>
         <select id="opt-llm">
-          <option value="mlx-community/Qwen3-14B-4bit" selected data-i18n="llm_q3_14b">Qwen3-14B-4bit (quality ⭐)</option>
-          <option value="mlx-community/Qwen3-8B-4bit" data-i18n="llm_q3_8b">Qwen3-8B-4bit (speed)</option>
+          <option value="mlx-community/Qwen3-8B-4bit" selected data-i18n="llm_q3_8b">Qwen3-8B-4bit (recommended ⭐)</option>
+          <option value="mlx-community/Qwen3-14B-4bit" data-i18n="llm_q3_14b">Qwen3-14B-4bit (quality, heavier)</option>
           <option value="mlx-community/Qwen3-32B-4bit" data-i18n="llm_q3_32b">Qwen3-32B-4bit (best, heavy)</option>
           <option value="mlx-community/EXAONE-3.5-7.8B-Instruct-4bit" data-i18n="llm_exaone">EXAONE-3.5-7.8B (Korean-tuned)</option>
           <option value="mlx-community/Qwen2.5-14B-Instruct-4bit" data-i18n="llm_q25_14b">Qwen2.5-14B-4bit (legacy)</option>
@@ -338,6 +332,8 @@
         <select id="rec-live-model" style="font-size:13px;padding:4px 8px"></select>
         <span class="muted">🌐</span>
         <select id="rec-live-lang" style="font-size:13px;padding:4px 8px"></select>
+        <span class="muted">⏱</span>
+        <select id="rec-live-interval" style="font-size:13px;padding:4px 8px"></select>
         <span class="muted" id="rec-live-applied" style="font-size:12px;color:#22c55e"></span>
       </div>
       <div class="pane" id="rec-live"
@@ -392,7 +388,7 @@ const I18N = {
     wmodel_qwen06: "Qwen3-ASR 0.6B (Korean ⭐)", wmodel_qwen17: "Qwen3-ASR 1.7B (Korean, best)",
     wmodel_turbo: "Whisper large-v3-turbo (fast)", wmodel_v3: "Whisper large-v3 (accuracy)",
     llm_label: "Summary LLM",
-    llm_q3_14b: "Qwen3-14B-4bit (quality ⭐)", llm_q3_8b: "Qwen3-8B-4bit (speed)",
+    llm_q3_8b: "Qwen3-8B-4bit (recommended ⭐)", llm_q3_14b: "Qwen3-14B-4bit (quality, heavier)",
     llm_q3_32b: "Qwen3-32B-4bit (best, heavy)", llm_exaone: "EXAONE-3.5-7.8B (Korean)",
     llm_q25_14b: "Qwen2.5-14B-4bit (legacy)",
     adv: "Advanced options",
@@ -423,6 +419,7 @@ const I18N = {
     device_default: "Default device", device_mic: "Microphone",
     lang_label: "Transcription language", lang_ko: "Korean (한국어)", lang_en: "English", lang_auto: "Auto-detect",
     lang_bi: "🌐 Korean+English (translate)",
+    lang_ko2en: "🌐 Korean→English", lang_en2ko: "🌐 English→Korean",
     engine_model: "Model", engine_lang: "Language",
     applied: "✓ applied (from next chunk)", apply_fail: "apply failed",
     mic_test: "🎤 Test microphone", mic_test_stop: "■ Stop test",
@@ -450,7 +447,7 @@ const I18N = {
     wmodel_qwen06: "Qwen3-ASR 0.6B (한국어 ⭐)", wmodel_qwen17: "Qwen3-ASR 1.7B (한국어 최고정확)",
     wmodel_turbo: "Whisper large-v3-turbo (빠름)", wmodel_v3: "Whisper large-v3 (정확도)",
     llm_label: "요약 LLM",
-    llm_q3_14b: "Qwen3-14B-4bit (품질 ⭐)", llm_q3_8b: "Qwen3-8B-4bit (속도)",
+    llm_q3_8b: "Qwen3-8B-4bit (권장 ⭐)", llm_q3_14b: "Qwen3-14B-4bit (고품질·무거움)",
     llm_q3_32b: "Qwen3-32B-4bit (최고품질·무거움)", llm_exaone: "EXAONE-3.5-7.8B (한국어 특화)",
     llm_q25_14b: "Qwen2.5-14B-4bit (기존)",
     adv: "고급 옵션",
@@ -481,6 +478,7 @@ const I18N = {
     device_default: "기본 장치", device_mic: "마이크",
     lang_label: "전사 언어", lang_ko: "한국어", lang_en: "영어 (English)", lang_auto: "자동 감지",
     lang_bi: "🌐 한+영 번역 병기",
+    lang_ko2en: "🌐 한국어→영어 번역", lang_en2ko: "🌐 영어→한국어 번역",
     engine_model: "모델", engine_lang: "언어",
     applied: "✓ 적용됨 (다음 청크부터)", apply_fail: "적용 실패",
     mic_test: "🎤 마이크 테스트", mic_test_stop: "■ 테스트 중지",
@@ -808,6 +806,7 @@ $("rec-btn").onclick = () => rec ? stopRec() : startRec();
 $("rec-test").onclick = toggleMicTest;
 $("rec-live-model").onchange = applyLiveOptions;
 $("rec-live-lang").onchange = applyLiveOptions;
+$("rec-live-interval").onchange = changeInterval;
 // 녹음 중 새로고침/창닫기 시 경고 — 실수로 녹음이 끊기는 것 방지
 window.addEventListener("beforeunload", (e) => {
   if (rec) { e.preventDefault(); e.returnValue = ""; }
@@ -864,8 +863,9 @@ async function startRec() {
     micSrc.connect(analyser); // 레벨 미터용 (ctx.destination 에는 연결 안 함 = 에코 없음)
 
     if ($("rec-sys").checked) {
+      // systemAudio:"include" → 지원 브라우저에서 '시스템 오디오 공유' 토글 기본 ON 유도
       const disp = await navigator.mediaDevices.getDisplayMedia(
-        {video: true, audio: true});
+        {video: true, audio: true, systemAudio: "include"});
       streams.push(disp);
       if (disp.getAudioTracks().length) {
         const sysSrc = ctx.createMediaStreamSource(
@@ -888,7 +888,7 @@ async function startRec() {
     const mr = new MediaRecorder(dest.stream, {mimeType: mime});
     rec = {mr, jobId: job.id, ctx, streams, analyser, meterRaf: null,
            pending: Promise.resolve(),
-           t0: Date.now(), timerInt: null, liveInt: null};
+           t0: Date.now(), timerInt: null, liveInt: null, chunkTimer: null};
 
     mr.ondataavailable = (e) => {
       if (e.data.size) {
@@ -897,8 +897,12 @@ async function startRec() {
       }
     };
     mr.onstop = finishRec;
-    const interval = +$("rec-interval").value || 15000;
-    mr.start(interval); // 선택한 간격마다 청크 → 부분 전사
+    const interval = +$("rec-interval").value || 3000;
+    // 타임슬라이스 없이 시작하고 타이머로 requestData() 호출 → 간격을 녹음 중에도 변경 가능
+    mr.start();
+    rec.chunkTimer = setInterval(() => {
+      if (rec && rec.mr.state === "recording") rec.mr.requestData();
+    }, interval);
 
     $("rec-btn").textContent = t("rec_stop");
     $("rec-btn").classList.remove("dark");
@@ -967,7 +971,23 @@ function populateLiveControls() {
   $("rec-live-model").value = $("opt-wmodel").value;
   $("rec-live-lang").innerHTML = $("rec-lang").innerHTML;
   $("rec-live-lang").value = $("rec-lang").value;
+  $("rec-live-interval").innerHTML = $("rec-interval").innerHTML;
+  $("rec-live-interval").value = $("rec-interval").value;
   $("rec-live-applied").textContent = "";
+}
+
+// 녹음 중 부분 전사 간격 변경 → requestData 타이머 주기만 교체 (재시작 없이 즉시 적용)
+function changeInterval() {
+  const v = +$("rec-live-interval").value || 3000;
+  $("rec-interval").value = $("rec-live-interval").value; // 다음 녹음 기본값 동기화
+  if (rec && rec.chunkTimer) {
+    clearInterval(rec.chunkTimer);
+    rec.chunkTimer = setInterval(() => {
+      if (rec && rec.mr.state === "recording") rec.mr.requestData();
+    }, v);
+    $("rec-live-applied").textContent = t("applied");
+    setTimeout(() => { if ($("rec-live-applied")) $("rec-live-applied").textContent = ""; }, 2000);
+  }
 }
 
 // 녹음 중 모델/언어 변경 → 서버 옵션 갱신 → 다음 청크부터 적용
@@ -1074,6 +1094,7 @@ function stopRec() {
 async function finishRec() {
   const r = rec; rec = null;
   clearInterval(r.timerInt); clearInterval(r.liveInt);
+  if (r.chunkTimer) clearInterval(r.chunkTimer);
   if (r.meterRaf) cancelAnimationFrame(r.meterRaf);
   $("rec-meter").hidden = true;
   r.streams.forEach(s => s.getTracks().forEach(t2 => t2.stop()));

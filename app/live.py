@@ -15,6 +15,7 @@ from pathlib import Path
 from .jobs import manager
 
 SILENCE_PEAK = 0.02  # 이 피크 진폭(0~1) 미만이면 무음으로 보고 전사 생략
+MAX_TAIL = 30.0      # 부분 전사 1회당 최대 처리 길이(초). 재시작 후 누적분 한방 전사 방지
 
 
 def _peak_rms(wav: Path) -> tuple[float, float]:
@@ -123,6 +124,58 @@ def schedule_transcribe(jid: str, opts: dict):
     _task_q.put(lambda: _work(jid, opts))
 
 
+_TRANSLATE_MODES = ("bilingual", "ko2en", "en2ko")
+
+
+def _apply_translation(text: str, lang):
+    """language 모드에 따라 번역 적용. 반환: (표시텍스트, 줄바꿈여부)."""
+    from . import stt
+    if lang == "bilingual":
+        return stt.translate_bilingual(text), True   # 한+영 병기 (2줄)
+    if lang == "ko2en":  # 원문(입력) + 영어 번역(출력) 둘 다 표시
+        return f"🗣 {text}\n🌐 {stt.translate_to(text, 'en')}", True
+    if lang == "en2ko":  # 원문(입력) + 한국어 번역(출력) 둘 다 표시
+        return f"🗣 {text}\n🌐 {stt.translate_to(text, 'ko')}", True
+    return text, False
+
+
+# ── 번역 전용 워커: 전사와 분리. 원문 먼저 표시 → 번역되면 해당 줄을 갱신 ──
+_tr_q: "queue.Queue" = queue.Queue()
+_tr_started = False
+_tr_lock = threading.Lock()
+
+
+def _tr_worker_loop():
+    from . import stt
+    stt.warmup_translation()  # translategemma 미리 로드 (첫 줄 지연 최소화)
+    while True:
+        jid, idx, ts, text, lang = _tr_q.get()
+        try:
+            translated, nl = _apply_translation(text, lang)
+            st = _st(jid)
+            if 0 <= idx < len(st["lines"]):
+                st["lines"][idx] = (f"[{ts}]\n{translated}" if nl
+                                    else f"[{ts}] {translated}")
+        except Exception:
+            pass
+        finally:
+            _tr_q.task_done()
+
+
+def _ensure_tr_worker():
+    global _tr_started
+    if not _tr_started:
+        with _tr_lock:
+            if not _tr_started:
+                threading.Thread(target=_tr_worker_loop, daemon=True).start()
+                _tr_started = True
+
+
+def _enqueue_tr(jid: str, idx: int, ts: str, text: str, lang: str):
+    _ensure_tr_worker()
+    _tr_q.put((jid, idx, ts, text, lang))
+
+
 def _work(jid: str, opts: dict):
     st = _st(jid)
     try:
@@ -132,9 +185,11 @@ def _work(jid: str, opts: dict):
             return
         start = st["processed"]
         tail = d / "live-tail.wav"
-        # processed 이후 구간만 16kHz mono wav로 추출
+        # processed 이후 구간을 16kHz mono wav로 추출. 단, 한 번에 처리하는 길이를
+        # MAX_TAIL 로 제한한다(메모리 폭증/크래시 방지). -ss 를 -i 앞에 둬 빠른 seek.
         r = subprocess.run(
-            ["ffmpeg", "-y", "-i", str(rec), "-ss", f"{start:.2f}",
+            ["ffmpeg", "-y", "-ss", f"{start:.2f}", "-i", str(rec),
+             "-t", f"{MAX_TAIL:.2f}",
              "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", str(tail)],
             capture_output=True, text=True)
         if r.returncode != 0:
@@ -158,13 +213,12 @@ def _work(jid: str, opts: dict):
             )
         text = (res.get("text") or "").strip()
         if text and not _looks_hallucinated(text):  # 환각 패턴은 버림
-            if opts.get("language") == "bilingual":  # 한↔영 번역 병기
-                from . import stt
-                text = stt.translate_bilingual(text)
             m, s = divmod(int(start), 60)
-            st["lines"].append(f"[{m}:{s:02d}]\n{text}"
-                               if opts.get("language") == "bilingual"
-                               else f"[{m}:{s:02d}] {text}")
+            ts = f"{m}:{s:02d}"
+            st["lines"].append(f"[{ts}] {text}")  # 원문 즉시 표시
+            lang = opts.get("language")
+            if lang in _TRANSLATE_MODES:           # 번역은 비동기로 해당 줄 갱신
+                _enqueue_tr(jid, len(st["lines"]) - 1, ts, text, lang)
         st["processed"] = start + tail_dur
         st["error"] = None
     except Exception as e:
@@ -191,7 +245,6 @@ def _stream_file(jid: str, opts: dict):
         st["done"] = True
         return
     src, full, seg = srcs[0], d / "_preview.wav", d / "_preview_seg.wav"
-    bilingual = opts.get("language") == "bilingual"
     try:
         r = subprocess.run(
             ["ffmpeg", "-y", "-i", str(src), "-ar", "16000", "-ac", "1",
@@ -214,12 +267,12 @@ def _stream_file(jid: str, opts: dict):
                         initial_prompt=opts.get("terms"))
                     text = (res.get("text") or "").strip()
                     if text and not _looks_hallucinated(text):
-                        if bilingual:
-                            text = stt.translate_bilingual(text)
                         m, s = divmod(int(pos), 60)
-                        st["lines"].append(
-                            f"[{m}:{s:02d}]\n{text}" if bilingual
-                            else f"[{m}:{s:02d}] {text}")
+                        ts = f"{m}:{s:02d}"
+                        st["lines"].append(f"[{ts}] {text}")  # 원문 즉시
+                        lang = opts.get("language")
+                        if lang in _TRANSLATE_MODES:          # 번역 비동기 갱신
+                            _enqueue_tr(jid, len(st["lines"]) - 1, ts, text, lang)
             pos += _PREVIEW_WINDOW
             st["processed"] = min(pos, total)
         seg.unlink(missing_ok=True)

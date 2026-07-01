@@ -28,7 +28,7 @@ DEFAULT_OPTIONS = {
               "pgvector, LDBC, Jira, Confluence, ONTOVIA, SKAI"),
     "diarization_model": "pyannote/speaker-diarization-community-1",
     "use_mps": True,   # 화자 분리 기본 GPU(MPS). 불안정하면 UI에서 해제 → CPU 폴백
-    "llm_model": "mlx-community/Qwen3-14B-4bit",
+    "llm_model": "mlx-community/Qwen3-8B-4bit",
     "max_tokens": 1500,
     "summary_prompt": (
         "아래는 한국어 회의 전사문입니다(SPEAKER_xx는 화자 라벨).\n"

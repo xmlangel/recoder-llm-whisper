@@ -118,6 +118,16 @@ def cancel_job(jid: str):
     return manager.get(jid)
 
 
+@app.post("/api/jobs/{jid}/live-preview")
+def live_preview(jid: str):
+    """업로드된 파일을 라이브처럼 윈도우 단위로 전사 스트리밍 시작."""
+    meta = manager.get(jid)
+    if not meta:
+        raise HTTPException(404, "작업 없음")
+    live.schedule_file_stream(jid, meta["options"])
+    return {"ok": True}
+
+
 @app.post("/api/jobs/{jid}/options")
 def set_options(jid: str, body: dict):
     try:

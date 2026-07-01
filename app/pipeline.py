@@ -28,7 +28,7 @@ DEFAULT_OPTIONS = {
               "pgvector, LDBC, Jira, Confluence, ONTOVIA, SKAI"),
     "diarization_model": "pyannote/speaker-diarization-community-1",
     "use_mps": True,   # 화자 분리 기본 GPU(MPS). 불안정하면 UI에서 해제 → CPU 폴백
-    "llm_model": "mlx-community/Qwen2.5-14B-Instruct-4bit",
+    "llm_model": "mlx-community/Qwen3-8B-4bit",
     "max_tokens": 1500,
     "summary_prompt": (
         "아래는 한국어 회의 전사문입니다(SPEAKER_xx는 화자 라벨).\n"
@@ -175,10 +175,11 @@ def step_normalize(job_dir: Path, opts: dict, log, progress=_noop_progress):
 
 def step_transcribe(job_dir: Path, opts: dict, log, progress=_noop_progress):
     _require(job_dir / "audio.wav", "오디오 정규화")
-    import mlx_whisper
+    from . import stt
 
     model = opts.get("whisper_model") or DEFAULT_OPTIONS["whisper_model"]
-    log(f"mlx-whisper 전사 시작 (GPU, model={model})")
+    engine = "Qwen3-ASR" if stt.is_qwen(model) else "mlx-whisper"
+    log(f"{engine} 전사 시작 (GPU, model={model})")
     log("※ 첫 실행은 모델 다운로드 때문에 오래 걸릴 수 있습니다")
     # mlx-whisper 는 진행 콜백이 없으므로 오디오 길이로 처리 시간을 추정해 바를 움직인다.
     # 16kHz·mono·16bit → 길이(초) = (바이트-44)/32000. turbo 모델 대략 ~15x 실시간 가정.
@@ -187,20 +188,28 @@ def step_transcribe(job_dir: Path, opts: dict, log, progress=_noop_progress):
     t0 = time.time()
     stop = _start_progress_ticker(progress, est_seconds=audio_sec / 15.0, note="전사")
     try:
-        res = mlx_whisper.transcribe(
-            str(wav),
-            path_or_hf_repo=model,
+        res = stt.transcribe(
+            wav,
+            model=model,
             language=opts.get("language") or "ko",
+            initial_prompt=opts.get("terms"),
             word_timestamps=True,
-            initial_prompt=opts.get("terms") or None,
-            verbose=False,
         )
     finally:
         stop()
     progress(100, note="전사")
+    # 무음 반복 환각 세그먼트 제거 (live 와 동일 기준: nosotros…, téma… 등)
+    from .live import _looks_hallucinated
+    segs = res.get("segments") or []
+    kept = [s for s in segs if not _looks_hallucinated((s.get("text") or "").strip())]
+    dropped = len(segs) - len(kept)
+    res["segments"] = kept
+    res["text"] = " ".join((s.get("text") or "").strip() for s in kept).strip()
     (job_dir / "whisper.json").write_text(
         json.dumps(res, ensure_ascii=False), encoding="utf-8")
-    log(f"전사 완료: 세그먼트 {len(res['segments'])}개, {time.time() - t0:.0f}초")
+    log(f"전사 완료: 세그먼트 {len(kept)}개"
+        + (f" (환각 {dropped}개 제거)" if dropped else "")
+        + f", {time.time() - t0:.0f}초")
     _clear_mlx_cache(log)
 
 
@@ -312,9 +321,14 @@ def step_summarize(job_dir: Path, opts: dict, log, progress=_noop_progress):
     model, tokenizer = load(model_name)
     prompt = prompt_text
     if getattr(tokenizer, "chat_template", None):
-        prompt = tokenizer.apply_chat_template(
-            [{"role": "user", "content": prompt_text}],
-            add_generation_prompt=True)
+        msgs = [{"role": "user", "content": prompt_text}]
+        try:
+            # Qwen3 등 추론 모델: thinking 모드 끄기 (요약에 <think> 섞이지 않게)
+            prompt = tokenizer.apply_chat_template(
+                msgs, add_generation_prompt=True, enable_thinking=False)
+        except TypeError:
+            prompt = tokenizer.apply_chat_template(
+                msgs, add_generation_prompt=True)
     max_tokens = int(opts.get("max_tokens") or 1500)
     t0 = time.time()
     log("요약 생성 중...")

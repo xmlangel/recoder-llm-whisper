@@ -71,6 +71,8 @@
     display: grid; grid-template-columns: 320px 1fr; gap: 24px; align-items: start;
   }
   @media (max-width: 860px) { main { grid-template-columns: 1fr; } }
+  /* 녹음 중에는 실시간 전사를 위해 화면을 넓게 펼친다 */
+  main.recording { max-width: 1600px; }
 
   .card { background: #fff; border-radius: 12px; padding: 22px; }
   .card h2 {
@@ -196,6 +198,18 @@
   details.opts[open] summary::before { content: "⌄ "; }
   .muted { color: var(--ink-3); font-size: 14px; letter-spacing: -0.224px; }
   #detail-empty { text-align: center; padding: 70px 0; }
+  /* 산출물 뷰어 아코디언 (우측 상세, 세로 단형식) */
+  #d-artifacts { display: block; }
+  details.acc { border: 1px solid var(--line, #eaeaea); border-radius: 8px; margin-bottom: 8px; }
+  details.acc > summary { cursor: pointer; padding: 10px 12px; font-size: 14px;
+    font-weight: 600; list-style: none; display: flex; align-items: center; gap: 8px; }
+  details.acc > summary::-webkit-details-marker { display: none; }
+  details.acc > summary::before { content: "▸"; color: var(--ink-3); }
+  details.acc[open] > summary::before { content: "▾"; }
+  details.acc .acc-dl { margin-left: auto; font-size: 11px; }
+  details.acc .acc-body pre { margin: 0; max-height: 55vh; overflow: auto;
+    background: var(--bg); padding: 12px; border-radius: 0 0 8px 8px; font-size: 13px;
+    line-height: 1.5; white-space: pre-wrap; word-break: break-word; }
 </style>
 </head>
 <body>
@@ -208,32 +222,51 @@
   </div>
 </nav>
 
-<header class="hero">
-  <h1 data-i18n="hero_h1">Meeting Minutes Pipeline</h1>
-  <p data-i18n="hero_p">mlx-whisper transcribe → pyannote diarize → mlx-lm summarize.</p>
-  <div class="chips">
-    <span data-i18n="chip_diar">Diarization</span><span data-i18n="chip_llm">LLM summary</span>
-  </div>
-</header>
-
 <main>
   <!-- 좌측: 녹음 + 업로드 + 작업 목록 -->
   <section>
     <div class="card" style="margin-bottom:24px">
       <h2 data-i18n="live_title">Live recording</h2>
-      <label class="check" style="margin-top:0"><input type="checkbox" id="rec-sys">
-        <span data-i18n="rec_sys">Include system audio (Zoom, etc. — check "share audio" when sharing a tab/screen)</span></label>
-      <label class="field"><span data-i18n="interval_label">Partial transcription interval</span>
-        <select id="rec-interval">
-          <option value="15000" selected data-i18n="int_15">15s (default)</option>
-          <option value="30000" data-i18n="int_30">30s</option>
-          <option value="60000" data-i18n="int_60">60s</option>
-        </select>
-      </label>
-      <button class="btn dark wide" id="rec-btn">● Start recording</button>
+      <!-- 설정 컨트롤: 녹음 중에는 접혀서 실시간 영역에 공간을 양보 -->
+      <div id="rec-config">
+        <label class="field"><span data-i18n="device_label">Microphone (input device)</span>
+          <select id="rec-device"></select>
+        </label>
+        <label class="field"><span data-i18n="lang_label">Transcription language</span>
+          <select id="rec-lang">
+            <option value="ko" selected data-i18n="lang_ko">Korean (한국어)</option>
+            <option value="en" data-i18n="lang_en">English</option>
+            <option value="auto" data-i18n="lang_auto">Auto-detect</option>
+            <option value="bilingual" data-i18n="lang_bi">🌐 한+영 번역 병기</option>
+            <option value="ko2en" data-i18n="lang_ko2en">🌐 한국어→영어 번역</option>
+            <option value="en2ko" data-i18n="lang_en2ko">🌐 영어→한국어 번역</option>
+          </select>
+        </label>
+        <label class="check" style="margin-top:0"><input type="checkbox" id="rec-sys" checked>
+          <span data-i18n="rec_sys">Include system audio (Zoom, etc. — check "share audio" when sharing a tab/screen)</span></label>
+        <label class="field"><span data-i18n="interval_label">Partial transcription interval</span>
+          <select id="rec-interval">
+            <option value="1000" data-i18n="int_1">1s</option>
+            <option value="2000" data-i18n="int_2">2s</option>
+            <option value="3000" selected data-i18n="int_3">3s (default)</option>
+            <option value="5000" data-i18n="int_5">5s</option>
+            <option value="10000" data-i18n="int_10">10s</option>
+            <option value="15000" data-i18n="int_15">15s</option>
+            <option value="30000" data-i18n="int_30">30s</option>
+            <option value="60000" data-i18n="int_60">60s</option>
+          </select>
+        </label>
+        <button class="btn wide" id="rec-test" style="margin-top:8px" data-i18n="mic_test">🎤 Test microphone</button>
+      </div>
+      <button class="btn dark wide" id="rec-btn" style="margin-top:8px">● Start recording</button>
       <p class="muted" id="rec-status" style="margin-top:8px"></p>
-      <div class="pane" id="rec-live" hidden
-        style="margin-top:12px;max-height:220px"></div>
+      <!-- 실시간 입력 레벨 미터 (더 크게) -->
+      <div id="rec-meter" hidden style="margin-top:10px">
+        <div style="height:14px;border-radius:7px;background:#e5e5e5;overflow:hidden">
+          <div id="rec-meter-bar" style="height:100%;width:0%;background:#22c55e;transition:width .08s linear"></div>
+        </div>
+        <p class="muted" id="rec-meter-msg" style="margin-top:6px;font-size:13px"></p>
+      </div>
     </div>
 
     <div class="card">
@@ -248,17 +281,22 @@
         <label class="field"><span data-i18n="speakers_label">Number of speakers (optional)</span>
           <input type="number" id="opt-speakers" min="1" max="20" placeholder="auto" data-i18n-ph="speakers_ph">
         </label>
-        <label class="field"><span data-i18n="wmodel_label">Whisper model</span>
+        <label class="field"><span data-i18n="wmodel_label">Transcription model</span>
           <select id="opt-wmodel">
-            <option value="mlx-community/whisper-large-v3-turbo" data-i18n="wmodel_turbo">large-v3-turbo (recommended)</option>
-            <option value="mlx-community/whisper-large-v3-mlx" data-i18n="wmodel_v3">large-v3 (accuracy)</option>
+            <option value="qwen3-asr-0.6b" data-i18n="wmodel_qwen06">Qwen3-ASR 0.6B (Korean ⭐)</option>
+            <option value="qwen3-asr-1.7b" data-i18n="wmodel_qwen17">Qwen3-ASR 1.7B (Korean, best)</option>
+            <option value="mlx-community/whisper-large-v3-turbo" selected data-i18n="wmodel_turbo">Whisper large-v3-turbo (fast)</option>
+            <option value="mlx-community/whisper-large-v3-mlx" data-i18n="wmodel_v3">Whisper large-v3 (accuracy)</option>
           </select>
         </label>
       </div>
       <label class="field"><span data-i18n="llm_label">Summary LLM</span>
         <select id="opt-llm">
-          <option value="mlx-community/Qwen2.5-14B-Instruct-4bit" data-i18n="llm_14b">Qwen2.5-14B-4bit (quality)</option>
-          <option value="mlx-community/Qwen2.5-7B-Instruct-4bit" data-i18n="llm_7b">Qwen2.5-7B-4bit (speed)</option>
+          <option value="mlx-community/Qwen3-8B-4bit" selected data-i18n="llm_q3_8b">Qwen3-8B-4bit (recommended ⭐)</option>
+          <option value="mlx-community/Qwen3-14B-4bit" data-i18n="llm_q3_14b">Qwen3-14B-4bit (quality, heavier)</option>
+          <option value="mlx-community/Qwen3-32B-4bit" data-i18n="llm_q3_32b">Qwen3-32B-4bit (best, heavy)</option>
+          <option value="mlx-community/EXAONE-3.5-7.8B-Instruct-4bit" data-i18n="llm_exaone">EXAONE-3.5-7.8B (Korean-tuned)</option>
+          <option value="mlx-community/Qwen2.5-14B-Instruct-4bit" data-i18n="llm_q25_14b">Qwen2.5-14B-4bit (legacy)</option>
         </select>
       </label>
       <details class="opts">
@@ -272,6 +310,8 @@
         <label class="check"><input type="checkbox" id="opt-mps" checked>
           <span data-i18n="mps_label">Use MPS (GPU) for diarization (uncheck if unstable)</span></label>
       </details>
+      <label class="check"><input type="checkbox" id="opt-preview" checked>
+        <span data-i18n="preview_label">Stream live transcript after upload (transcription only)</span></label>
       <label class="check"><input type="checkbox" id="opt-auto" checked>
         <span data-i18n="auto_label">Run the full pipeline automatically after upload</span></label>
       <button class="btn wide" id="upload-btn" disabled data-i18n="upload">Upload</button>
@@ -281,8 +321,24 @@
     <div id="joblist"></div>
   </section>
 
-  <!-- 우측: 작업 상세 -->
+  <!-- 우측: 작업 상세 / 녹음 중 실시간 전사 -->
   <section class="card" id="detail">
+    <!-- 녹음 중 실시간 전사 (넓은 영역에 크게 표시) -->
+    <div id="rec-live-wrap" hidden>
+      <h2 data-i18n="live_script">Live transcript</h2>
+      <!-- 녹음 중 실시간 변경 가능: 다음 청크부터 새 모델/언어 적용 -->
+      <div id="rec-live-controls" style="display:flex;gap:8px;align-items:center;margin:-4px 0 12px;flex-wrap:wrap;font-size:13px">
+        <span class="muted">🧠</span>
+        <select id="rec-live-model" style="font-size:13px;padding:4px 8px"></select>
+        <span class="muted">🌐</span>
+        <select id="rec-live-lang" style="font-size:13px;padding:4px 8px"></select>
+        <span class="muted">⏱</span>
+        <select id="rec-live-interval" style="font-size:13px;padding:4px 8px"></select>
+        <span class="muted" id="rec-live-applied" style="font-size:12px;color:#22c55e"></span>
+      </div>
+      <div class="pane" id="rec-live"
+        style="max-height:72vh;min-height:440px;font-size:16px;line-height:1.7"></div>
+    </div>
     <div id="detail-empty">
       <p class="muted" data-i18n="detail_empty">Select a job on the left, or upload new audio.</p>
     </div>
@@ -302,7 +358,8 @@
       <div class="tabs" id="d-tabs"></div>
       <div class="pane" id="d-pane"></div>
 
-      <div class="row" id="d-downloads" style="margin-top:14px"></div>
+      <!-- 산출물: 세로 아코디언 뷰어 (클릭 펼침 → 내용 표시) -->
+      <div id="d-downloads" style="margin-top:14px"></div>
     </div>
   </section>
 </main>
@@ -321,19 +378,25 @@ const I18N = {
     live_title: "Live recording",
     rec_sys: 'Include system audio (Zoom, etc. — check "share audio" when sharing a tab/screen)',
     interval_label: "Partial transcription interval",
-    int_15: "15s (default)", int_30: "30s", int_60: "60s",
+    int_1: "1s", int_2: "2s", int_3: "3s (default)", int_5: "5s", int_10: "10s",
+    int_15: "15s", int_30: "30s", int_60: "60s",
     rec_start: "● Start recording", rec_stop: "■ Stop recording",
     newjob_title: "New job",
     drop_p: 'Drag-and-drop an audio file or click to choose<small>m4a · mp3 · wav · mp4, etc.</small>',
     speakers_label: "Number of speakers (optional)", speakers_ph: "auto",
-    wmodel_label: "Whisper model",
-    wmodel_turbo: "large-v3-turbo (recommended)", wmodel_v3: "large-v3 (accuracy)",
+    wmodel_label: "Transcription model",
+    wmodel_qwen06: "Qwen3-ASR 0.6B (Korean ⭐)", wmodel_qwen17: "Qwen3-ASR 1.7B (Korean, best)",
+    wmodel_turbo: "Whisper large-v3-turbo (fast)", wmodel_v3: "Whisper large-v3 (accuracy)",
     llm_label: "Summary LLM",
-    llm_14b: "Qwen2.5-14B-4bit (quality)", llm_7b: "Qwen2.5-7B-4bit (speed)",
+    llm_q3_8b: "Qwen3-8B-4bit (recommended ⭐)", llm_q3_14b: "Qwen3-14B-4bit (quality, heavier)",
+    llm_q3_32b: "Qwen3-32B-4bit (best, heavy)", llm_exaone: "EXAONE-3.5-7.8B (Korean)",
+    llm_q25_14b: "Qwen2.5-14B-4bit (legacy)",
     adv: "Advanced options",
     terms_label: "Technical terms (initial prompt)", sprompt_label: "Summary prompt",
     mps_label: "Use MPS (GPU) for diarization (uncheck if unstable)",
     auto_label: "Run the full pipeline automatically after upload",
+    preview_label: "Stream live transcript after upload (transcription only)",
+    preview_start: "Starting transcription…", preview_done: "✓ Preview transcription done",
     upload: "Upload",
     detail_empty: "Select a job on the left, or upload new audio.",
     run_all: "Run all", rerun_sum: "Re-run summary", stop: "■ Stop", del: "Delete",
@@ -343,6 +406,7 @@ const I18N = {
     cancelled_mark: "■ Cancelled", total: "Total", inprogress: "In progress…",
     ss_done: "done", ss_wait: "waiting",
     tab_log: "Log", tab_transcript: "Transcript", tab_summary: "Summary", no_log: "No log",
+    download: "download",
     confirm_del: "Delete this job?", stop_failed: "Stop request failed: ",
     first_partial: "First partial transcript in ~{n}s...",
     recording: "Recording", transcribing: "Transcribing...",
@@ -350,6 +414,16 @@ const I18N = {
     rec_done: "Recording done — running pipeline", stop_fail2: "Stop failed: ",
     rec_start_fail: "Failed to start recording: ",
     no_sys_audio: 'The selected screen has no audio. Share a tab + check "share audio". Recording mic only.',
+    mic_silent: "⚠ No audio detected — check your microphone / input device and OS mic permission.",
+    device_label: "Microphone (input device)",
+    device_default: "Default device", device_mic: "Microphone",
+    lang_label: "Transcription language", lang_ko: "Korean (한국어)", lang_en: "English", lang_auto: "Auto-detect",
+    lang_bi: "🌐 Korean+English (translate)",
+    lang_ko2en: "🌐 Korean→English", lang_en2ko: "🌐 English→Korean",
+    engine_model: "Model", engine_lang: "Language",
+    applied: "✓ applied (from next chunk)", apply_fail: "apply failed",
+    mic_test: "🎤 Test microphone", mic_test_stop: "■ Stop test",
+    live_script: "Live transcript",
     labels: {normalize:"Normalize", transcribe:"Transcribe · mlx-whisper",
       diarize:"Diarize · pyannote", merge:"Merge", summarize:"Summarize · mlx-lm"},
     badge: {idle:"idle", queued:"queued", running:"running", done:"done",
@@ -363,19 +437,25 @@ const I18N = {
     live_title: "실시간 녹음",
     rec_sys: '시스템 오디오 포함 (Zoom 등 — 탭/화면 공유 시 "오디오 공유" 체크)',
     interval_label: "부분 전사 간격",
-    int_15: "15초 (기본)", int_30: "30초", int_60: "60초",
+    int_1: "1초", int_2: "2초", int_3: "3초 (기본)", int_5: "5초", int_10: "10초",
+    int_15: "15초", int_30: "30초", int_60: "60초",
     rec_start: "● 녹음 시작", rec_stop: "■ 녹음 중지",
     newjob_title: "새 작업",
     drop_p: "오디오 파일을 끌어다 놓거나 클릭해서 선택<small>m4a · mp3 · wav · mp4 등</small>",
     speakers_label: "참석자 수 (선택)", speakers_ph: "자동",
-    wmodel_label: "Whisper 모델",
-    wmodel_turbo: "large-v3-turbo (권장)", wmodel_v3: "large-v3 (정확도 우선)",
+    wmodel_label: "전사 모델",
+    wmodel_qwen06: "Qwen3-ASR 0.6B (한국어 ⭐)", wmodel_qwen17: "Qwen3-ASR 1.7B (한국어 최고정확)",
+    wmodel_turbo: "Whisper large-v3-turbo (빠름)", wmodel_v3: "Whisper large-v3 (정확도)",
     llm_label: "요약 LLM",
-    llm_14b: "Qwen2.5-14B-4bit (품질)", llm_7b: "Qwen2.5-7B-4bit (속도)",
+    llm_q3_8b: "Qwen3-8B-4bit (권장 ⭐)", llm_q3_14b: "Qwen3-14B-4bit (고품질·무거움)",
+    llm_q3_32b: "Qwen3-32B-4bit (최고품질·무거움)", llm_exaone: "EXAONE-3.5-7.8B (한국어 특화)",
+    llm_q25_14b: "Qwen2.5-14B-4bit (기존)",
     adv: "고급 옵션",
     terms_label: "기술 용어 (initial prompt)", sprompt_label: "요약 프롬프트",
     mps_label: "화자 분리에 MPS(GPU) 사용 (불안정하면 해제)",
     auto_label: "업로드 후 전체 파이프라인 자동 실행",
+    preview_label: "업로드 후 실시간 자막 미리보기 (전사만)",
+    preview_start: "전사 시작 중…", preview_done: "✓ 미리보기 전사 완료",
     upload: "업로드",
     detail_empty: "왼쪽에서 작업을 선택하거나 새 오디오를 업로드하세요.",
     run_all: "전체 실행", rerun_sum: "요약만 재실행", stop: "■ 중지", del: "삭제",
@@ -385,6 +465,7 @@ const I18N = {
     cancelled_mark: "■ 중지됨", total: "전체", inprogress: "진행 중…",
     ss_done: "완료", ss_wait: "대기",
     tab_log: "로그", tab_transcript: "회의록", tab_summary: "요약", no_log: "로그 없음",
+    download: "다운로드",
     confirm_del: "작업을 삭제할까요?", stop_failed: "중지 요청 실패: ",
     first_partial: "첫 부분 전사는 약 {n}초 후 표시됩니다...",
     recording: "녹음 중", transcribing: "전사 중...",
@@ -392,6 +473,16 @@ const I18N = {
     rec_done: "녹음 완료 — 파이프라인 실행", stop_fail2: "종료 실패: ",
     rec_start_fail: "녹음 시작 실패: ",
     no_sys_audio: "선택한 화면에 오디오가 없습니다. 탭 공유 + '오디오 공유'를 체크하세요. 마이크만 녹음합니다.",
+    mic_silent: "⚠ 입력 신호가 없습니다 — 마이크/입력 장치와 OS 마이크 권한을 확인하세요.",
+    device_label: "마이크 (입력 장치)",
+    device_default: "기본 장치", device_mic: "마이크",
+    lang_label: "전사 언어", lang_ko: "한국어", lang_en: "영어 (English)", lang_auto: "자동 감지",
+    lang_bi: "🌐 한+영 번역 병기",
+    lang_ko2en: "🌐 한국어→영어 번역", lang_en2ko: "🌐 영어→한국어 번역",
+    engine_model: "모델", engine_lang: "언어",
+    applied: "✓ 적용됨 (다음 청크부터)", apply_fail: "적용 실패",
+    mic_test: "🎤 마이크 테스트", mic_test_stop: "■ 테스트 중지",
+    live_script: "실시간 전사",
     labels: {normalize:"오디오 정규화", transcribe:"전사 · mlx-whisper",
       diarize:"화자 분리 · pyannote", merge:"병합", summarize:"요약 · mlx-lm"},
     badge: {idle:"대기", queued:"대기열", running:"실행 중", done:"완료",
@@ -476,6 +567,7 @@ function setFile(f) {
 
 function gatherOptions() {
   return {
+    language: $("rec-lang") ? $("rec-lang").value : "ko",
     num_speakers: $("opt-speakers").value ? +$("opt-speakers").value : null,
     whisper_model: $("opt-wmodel").value,
     llm_model: $("opt-llm").value,
@@ -487,10 +579,12 @@ function gatherOptions() {
 
 $("upload-btn").onclick = async () => {
   if (!selectedFile) return;
+  const preview = $("opt-preview").checked;
   const fd = new FormData();
   fd.append("file", selectedFile);
   fd.append("options", JSON.stringify(gatherOptions()));
-  fd.append("autostart", $("opt-auto").checked);
+  // 미리보기 켜면 전체 파이프라인은 자동 실행하지 않음(전사만 먼저 스트리밍)
+  fd.append("autostart", preview ? false : $("opt-auto").checked);
   $("upload-btn").disabled = true;
   $("upload-msg").textContent = t("uploading");
   try {
@@ -498,13 +592,44 @@ $("upload-btn").onclick = async () => {
     $("upload-msg").textContent = "";
     selectedFile = null;
     drop.querySelector("p").innerHTML = t("drop_p");
-    select(job.id);
+    if (preview) previewUpload(job.id);   // 업로드 파일 실시간 스트리밍
+    else select(job.id);
     refresh();
   } catch (e) {
     $("upload-msg").textContent = t("failed") + e.message;
     $("upload-btn").disabled = false;
   }
 };
+
+let previewPoll = null;
+
+// 업로드 파일을 라이브처럼 우측 넓은 영역에 전사 스트리밍
+async function previewUpload(jid) {
+  if (rec) return; // 녹음 중엔 미리보기 안 함
+  document.querySelector("main").classList.add("recording");
+  $("detail-empty").hidden = true;
+  $("detail-body").hidden = true;
+  $("rec-live-wrap").hidden = false;
+  $("rec-live-controls").style.display = "none"; // 미리보기엔 실시간 변경 숨김
+  $("rec-live").innerHTML = `<p class="muted">${t("preview_start")}</p>`;
+  try { await api(`/api/jobs/${jid}/live-preview`, {method: "POST"}); } catch {}
+  if (previewPoll) clearInterval(previewPoll);
+  previewPoll = setInterval(async () => {
+    try {
+      const st = await api(`/api/record/${jid}/live`);
+      if (st.lines && st.lines.length) {
+        $("rec-live").innerHTML = st.lines.map(l =>
+          `<div class="txt" style="font-size:15px;line-height:1.6;white-space:pre-line;
+            letter-spacing:-0.224px;color:var(--ink-2);margin-bottom:10px">${esc(l)}</div>`).join("");
+        $("rec-live").scrollTop = $("rec-live").scrollHeight;
+      }
+      if (st.done) {
+        clearInterval(previewPoll); previewPoll = null;
+        $("rec-live").innerHTML += `<p class="muted" style="color:#22c55e">${t("preview_done")}</p>`;
+      }
+    } catch {}
+  }, 2000);
+}
 
 /* ── 목록/상세 ── */
 async function refresh() {
@@ -528,6 +653,13 @@ let activeTab = null;
 async function renderDetail() {
   let j;
   try { j = await api("/api/jobs/" + selected); } catch { return; }
+  // 작업 선택 시 미리보기/라이브 패널 정리 (녹음 중이 아닐 때)
+  if (!rec) {
+    if (previewPoll) { clearInterval(previewPoll); previewPoll = null; }
+    $("rec-live-wrap").hidden = true;
+    $("rec-live-controls").style.display = "";
+    document.querySelector("main").classList.remove("recording");
+  }
   $("detail-empty").hidden = true;
   $("detail-body").hidden = false;
   $("d-name").textContent = j.name;
@@ -603,11 +735,38 @@ async function renderDetail() {
     `<button class="${k === activeTab ? "on" : ""}" onclick="setTab('${k}')">${l}</button>`).join("");
   await renderPane(j);
 
+  // 산출물 = 세로 아코디언 (우측 상세 영역, 단형식). 펼치면 내용 로드.
+  $("d-downloads").style.display = "block";
   $("d-downloads").innerHTML = j.artifacts
     .filter(a => a !== "job.log")
-    .map(a => `<a class="pill" style="text-decoration:none"
-      href="/api/jobs/${j.id}/artifact/${a}?download=true">${a} ↓</a>`).join("");
+    .map(a => `<details class="acc" ontoggle="loadAcc(this,'${j.id}','${a}')">
+        <summary>${esc(a)}
+          <a class="pill acc-dl" style="text-decoration:none"
+             href="/api/jobs/${j.id}/artifact/${a}?download=true"
+             onclick="event.stopPropagation()">↓ ${t("download")}</a>
+        </summary>
+        <div class="acc-body"><pre class="muted">…</pre></div>
+      </details>`).join("");
 }
+
+// 아코디언을 펼칠 때 산출물 내용을 한 번만 로드 (JSON 은 정렬해서 표시)
+window.loadAcc = async (el, jid, name) => {
+  if (!el.open || el.dataset.loaded) return;
+  el.dataset.loaded = "1";
+  const body = el.querySelector(".acc-body");
+  try {
+    const r = await fetch(`/api/jobs/${jid}/artifact/${name}`);
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    let txt = await r.text();
+    if (name.endsWith(".json")) {
+      try { txt = JSON.stringify(JSON.parse(txt), null, 2); } catch {}
+    }
+    body.innerHTML = `<pre>${esc(txt)}</pre>`;
+  } catch (e) {
+    body.innerHTML = `<pre class="muted" style="color:#ef4444">${esc(String(e.message || e))}</pre>`;
+    el.dataset.loaded = "";  // 실패 시 다음에 재시도 가능
+  }
+};
 
 window.setTab = (k) => { activeTab = k; renderDetail(); };
 window.run = async (id, steps) => {
@@ -644,23 +803,75 @@ async function renderPane(j) {
 let rec = null; // {mr, jobId, ctx, streams, pending, t0, timerInt, liveInt}
 
 $("rec-btn").onclick = () => rec ? stopRec() : startRec();
+$("rec-test").onclick = toggleMicTest;
+$("rec-live-model").onchange = applyLiveOptions;
+$("rec-live-lang").onchange = applyLiveOptions;
+$("rec-live-interval").onchange = changeInterval;
+// 녹음 중 새로고침/창닫기 시 경고 — 실수로 녹음이 끊기는 것 방지
+window.addEventListener("beforeunload", (e) => {
+  if (rec) { e.preventDefault(); e.returnValue = ""; }
+});
+// 새로고침/창닫기로 페이지가 사라질 때 현재 녹음을 자동 저장(finalize).
+// sendBeacon 은 페이지 언로드 중에도 전송이 보장된다. 서버에 이미 업로드된
+// 청크(recording.webm)를 input.webm 으로 확정 → 작업이 버려지지 않는다.
+window.addEventListener("pagehide", releaseOnUnload);
+window.addEventListener("unload", releaseOnUnload);
+
+function releaseOnUnload() {
+  // 1) 녹음 중이면 서버에 자동 저장(finalize)
+  if (rec) {
+    try {
+      const blob = new Blob([JSON.stringify({autostart: false})],
+                            {type: "application/json"});
+      navigator.sendBeacon(`/api/record/${rec.jobId}/stop`, blob);
+    } catch {}
+  }
+  // 2) 마이크/오디오 장치 즉시 해제 (OS 마이크 표시 끄기 — 브라우저 GC 에 의존하지 않음)
+  releaseMedia(rec);
+  releaseMedia(micTest);
+}
+
+function releaseMedia(obj) {
+  if (!obj) return;
+  try { obj.mr && obj.mr.state !== "inactive" && obj.mr.stop(); } catch {}
+  try { (obj.streams || [obj.stream]).forEach(s => s && s.getTracks().forEach(t => t.stop())); } catch {}
+  try { obj.ctx && obj.ctx.close(); } catch {}
+}
+$("rec-device").onchange = () => { if (micTest) { stopMicTest(); toggleMicTest(); } };
+if (navigator.mediaDevices) {
+  navigator.mediaDevices.addEventListener?.("devicechange", populateDevices);
+}
 
 async function startRec() {
+  if (micTest) stopMicTest(); // 테스트 중이면 먼저 정리
   let streams = [], ctx;
   try {
-    const mic = await navigator.mediaDevices.getUserMedia({audio: true});
+    const dev = $("rec-device").value;
+    const mic = await navigator.mediaDevices.getUserMedia(
+      {audio: dev ? {deviceId: {exact: dev}} : true});
     streams.push(mic);
+    populateDevices(); // 권한 후 라벨 갱신
     ctx = new AudioContext();
+    // await getUserMedia 이후 생성된 AudioContext 는 Chrome autoplay 정책상
+    // suspended 로 시작 → MediaStreamDestination 이 무음을 출력한다. 반드시 resume.
+    if (ctx.state === "suspended") await ctx.resume();
     const dest = ctx.createMediaStreamDestination();
-    ctx.createMediaStreamSource(mic).connect(dest);
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 2048;
+    const micSrc = ctx.createMediaStreamSource(mic);
+    micSrc.connect(dest);
+    micSrc.connect(analyser); // 레벨 미터용 (ctx.destination 에는 연결 안 함 = 에코 없음)
 
     if ($("rec-sys").checked) {
+      // systemAudio:"include" → 지원 브라우저에서 '시스템 오디오 공유' 토글 기본 ON 유도
       const disp = await navigator.mediaDevices.getDisplayMedia(
-        {video: true, audio: true});
+        {video: true, audio: true, systemAudio: "include"});
       streams.push(disp);
       if (disp.getAudioTracks().length) {
-        ctx.createMediaStreamSource(
-          new MediaStream(disp.getAudioTracks())).connect(dest);
+        const sysSrc = ctx.createMediaStreamSource(
+          new MediaStream(disp.getAudioTracks()));
+        sysSrc.connect(dest);
+        sysSrc.connect(analyser);
       } else {
         alert(t("no_sys_audio"));
       }
@@ -675,8 +886,9 @@ async function startRec() {
     const mime = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
       ? "audio/webm;codecs=opus" : "audio/webm";
     const mr = new MediaRecorder(dest.stream, {mimeType: mime});
-    rec = {mr, jobId: job.id, ctx, streams, pending: Promise.resolve(),
-           t0: Date.now(), timerInt: null, liveInt: null};
+    rec = {mr, jobId: job.id, ctx, streams, analyser, meterRaf: null,
+           pending: Promise.resolve(),
+           t0: Date.now(), timerInt: null, liveInt: null, chunkTimer: null};
 
     mr.ondataavailable = (e) => {
       if (e.data.size) {
@@ -685,13 +897,22 @@ async function startRec() {
       }
     };
     mr.onstop = finishRec;
-    const interval = +$("rec-interval").value || 15000;
-    mr.start(interval); // 선택한 간격마다 청크 → 부분 전사
+    const interval = +$("rec-interval").value || 3000;
+    // 타임슬라이스 없이 시작하고 타이머로 requestData() 호출 → 간격을 녹음 중에도 변경 가능
+    mr.start();
+    rec.chunkTimer = setInterval(() => {
+      if (rec && rec.mr.state === "recording") rec.mr.requestData();
+    }, interval);
 
     $("rec-btn").textContent = t("rec_stop");
     $("rec-btn").classList.remove("dark");
     $("rec-interval").disabled = true;
-    $("rec-live").hidden = false;
+    $("rec-config").hidden = true; // 왼쪽 설정 접기
+    document.querySelector("main").classList.add("recording"); // 화면 넓게
+    $("detail-empty").hidden = true; // 오른쪽 넓은 영역을 실시간 전사로 전환
+    $("detail-body").hidden = true;
+    $("rec-live-wrap").hidden = false;
+    populateLiveControls(); // 모델·언어 실시간 변경 컨트롤
     $("rec-live").innerHTML = `<p class="muted">${tf("first_partial", {n: interval/1000})}</p>`;
     rec.timerInt = setInterval(() => {
       const s = Math.floor((Date.now() - rec.t0) / 1000);
@@ -699,11 +920,148 @@ async function startRec() {
         `● ${t("recording")} ${Math.floor(s/60)}:${String(s%60).padStart(2,"0")}`;
     }, 1000);
     rec.liveInt = setInterval(pollLive, 3000);
+    startMeter(rec);
   } catch (e) {
     streams.forEach(s => s.getTracks().forEach(t2 => t2.stop()));
     if (ctx) ctx.close();
     alert(t("rec_start_fail") + e.message);
   }
+}
+
+// 공용 레벨 미터: analyser 신호를 막대로 표시, 일정 시간 무신호면 경고.
+// isActive() 가 false 면 정지, setRaf(id) 로 호출자가 RAF 핸들을 보관해 취소 가능.
+function runMeter(analyser, isActive, setRaf) {
+  const buf = new Uint8Array(analyser.fftSize);
+  const bar = $("rec-meter-bar"), msg = $("rec-meter-msg");
+  $("rec-meter").hidden = false;
+  msg.textContent = ""; msg.style.color = "";
+  let peak = 0, t0 = Date.now(), warned = false;
+  const loop = () => {
+    if (!isActive()) return;
+    analyser.getByteTimeDomainData(buf);
+    let sum = 0;
+    for (let i = 0; i < buf.length; i++) { const v = (buf[i] - 128) / 128; sum += v * v; }
+    const rms = Math.sqrt(sum / buf.length);     // 0..1
+    const level = Math.min(1, rms * 4);          // 가시성 위해 스케일
+    peak = Math.max(peak, rms);
+    bar.style.width = (level * 100).toFixed(0) + "%";
+    bar.style.background = rms < 0.002 ? "#9ca3af" : (level > 0.8 ? "#ef4444" : "#22c55e");
+    if (Date.now() - t0 > 3000 && peak < 0.003 && !warned) {
+      warned = true;
+      msg.textContent = t("mic_silent");
+      msg.style.color = "#ef4444";
+      msg.style.fontWeight = "700";
+      msg.style.fontSize = "13px";
+    } else if (rms >= 0.003 && warned) {
+      warned = false; msg.textContent = ""; msg.style.color = "";
+      msg.style.fontWeight = ""; msg.style.fontSize = "";
+    }
+    setRaf(requestAnimationFrame(loop));
+  };
+  loop();
+}
+
+function startMeter(r) {
+  runMeter(r.analyser, () => rec === r, (id) => { r.meterRaf = id; });
+}
+
+// 라이브 컨트롤 채우기: 메인 드롭다운 옵션을 복제하고 현재 값으로 맞춘다.
+function populateLiveControls() {
+  $("rec-live-model").innerHTML = $("opt-wmodel").innerHTML;
+  $("rec-live-model").value = $("opt-wmodel").value;
+  $("rec-live-lang").innerHTML = $("rec-lang").innerHTML;
+  $("rec-live-lang").value = $("rec-lang").value;
+  $("rec-live-interval").innerHTML = $("rec-interval").innerHTML;
+  $("rec-live-interval").value = $("rec-interval").value;
+  $("rec-live-applied").textContent = "";
+}
+
+// 녹음 중 부분 전사 간격 변경 → requestData 타이머 주기만 교체 (재시작 없이 즉시 적용)
+function changeInterval() {
+  const v = +$("rec-live-interval").value || 3000;
+  $("rec-interval").value = $("rec-live-interval").value; // 다음 녹음 기본값 동기화
+  if (rec && rec.chunkTimer) {
+    clearInterval(rec.chunkTimer);
+    rec.chunkTimer = setInterval(() => {
+      if (rec && rec.mr.state === "recording") rec.mr.requestData();
+    }, v);
+    $("rec-live-applied").textContent = t("applied");
+    setTimeout(() => { if ($("rec-live-applied")) $("rec-live-applied").textContent = ""; }, 2000);
+  }
+}
+
+// 녹음 중 모델/언어 변경 → 서버 옵션 갱신 → 다음 청크부터 적용
+async function applyLiveOptions() {
+  if (!rec) return;
+  const model = $("rec-live-model").value;
+  const lang = $("rec-live-lang").value;
+  try {
+    await api(`/api/jobs/${rec.jobId}/options`, {
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({whisper_model: model, language: lang})});
+    // 메인 드롭다운도 동기화(다음 녹음 기본값 유지)
+    $("opt-wmodel").value = model;
+    $("rec-lang").value = lang;
+    $("rec-live-applied").textContent = t("applied");
+    setTimeout(() => { if ($("rec-live-applied")) $("rec-live-applied").textContent = ""; }, 2500);
+  } catch (e) {
+    $("rec-live-applied").style.color = "#ef4444";
+    $("rec-live-applied").textContent = t("apply_fail");
+  }
+}
+
+// ── 입력 장치 목록 ──────────────────────────────────────────────
+async function populateDevices() {
+  try {
+    const devs = await navigator.mediaDevices.enumerateDevices();
+    const sel = $("rec-device");
+    const cur = sel.value;
+    sel.innerHTML = "";
+    const def = document.createElement("option");
+    def.value = ""; def.textContent = t("device_default");
+    sel.appendChild(def);
+    devs.filter(d => d.kind === "audioinput").forEach((d, i) => {
+      const o = document.createElement("option");
+      o.value = d.deviceId;
+      o.textContent = d.label || `${t("device_mic")} ${i + 1}`;
+      sel.appendChild(o);
+    });
+    if (cur) sel.value = cur;
+  } catch {}
+}
+
+// ── 마이크 테스트(녹음 없이 신호만 확인) ────────────────────────
+let micTest = null; // {ctx, stream, analyser, raf}
+
+async function toggleMicTest() {
+  if (micTest) { stopMicTest(); return; }
+  if (rec) return; // 녹음 중에는 비활성
+  try {
+    const dev = $("rec-device").value;
+    const stream = await navigator.mediaDevices.getUserMedia(
+      {audio: dev ? {deviceId: {exact: dev}} : true});
+    await populateDevices(); // 권한 부여 후 라벨이 채워짐
+    const ctx = new AudioContext();
+    if (ctx.state === "suspended") await ctx.resume();
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 2048;
+    ctx.createMediaStreamSource(stream).connect(analyser);
+    micTest = {ctx, stream, analyser, raf: null};
+    $("rec-test").textContent = t("mic_test_stop");
+    runMeter(analyser, () => micTest !== null, (id) => { if (micTest) micTest.raf = id; });
+  } catch (e) {
+    alert(t("rec_start_fail") + e.message);
+  }
+}
+
+function stopMicTest() {
+  if (!micTest) return;
+  const m = micTest; micTest = null;
+  if (m.raf) cancelAnimationFrame(m.raf);
+  m.stream.getTracks().forEach(t2 => t2.stop());
+  m.ctx.close();
+  $("rec-meter").hidden = true;
+  $("rec-test").textContent = t("mic_test");
 }
 
 async function sendChunk(jid, blob) {
@@ -719,8 +1077,8 @@ async function pollLive() {
     const st = await api(`/api/record/${rec.jobId}/live`);
     if (st.lines.length) {
       $("rec-live").innerHTML = st.lines.map(l =>
-        `<div class="txt" style="font-size:14px;letter-spacing:-0.224px;
-          color:var(--ink-2);margin-bottom:8px">${esc(l)}</div>`).join("")
+        `<div class="txt" style="font-size:15px;line-height:1.6;letter-spacing:-0.224px;
+          white-space:pre-line;color:var(--ink-2);margin-bottom:10px">${esc(l)}</div>`).join("")
         + (st.busy ? `<p class="muted">${t("transcribing")}</p>` : "");
       $("rec-live").scrollTop = $("rec-live").scrollHeight;
     }
@@ -736,6 +1094,9 @@ function stopRec() {
 async function finishRec() {
   const r = rec; rec = null;
   clearInterval(r.timerInt); clearInterval(r.liveInt);
+  if (r.chunkTimer) clearInterval(r.chunkTimer);
+  if (r.meterRaf) cancelAnimationFrame(r.meterRaf);
+  $("rec-meter").hidden = true;
   r.streams.forEach(s => s.getTracks().forEach(t2 => t2.stop()));
   r.ctx.close();
   try {
@@ -751,7 +1112,10 @@ async function finishRec() {
   $("rec-btn").textContent = t("rec_start");
   $("rec-btn").classList.add("dark");
   $("rec-interval").disabled = false;
-  $("rec-live").hidden = true;
+  $("rec-config").hidden = false; // 설정 다시 표시
+  document.querySelector("main").classList.remove("recording"); // 폭 원복
+  $("rec-live-wrap").hidden = true; // 실시간 전사 영역 숨김
+  if ($("detail-body").hidden) $("detail-empty").hidden = false; // 선택된 작업 없으면 빈 상태 복원
   refresh();
 }
 
@@ -760,6 +1124,7 @@ $("lang-toggle").onclick = () => setLang(LANG === "en" ? "ko" : "en");
 applyI18n();
 loadHealth();
 refresh();
+populateDevices();
 </script>
 </body>
 </html>

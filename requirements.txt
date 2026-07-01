@@ -2,6 +2,7 @@ fastapi
 uvicorn[standard]
 python-multipart
 mlx-whisper
+mlx-qwen3-asr[aligner]
 mlx-lm
 pyannote.audio
 torch

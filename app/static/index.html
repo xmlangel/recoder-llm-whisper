@@ -244,11 +244,17 @@
         </label>
         <label class="check" style="margin-top:0"><input type="checkbox" id="rec-sys" checked>
           <span data-i18n="rec_sys">Include system audio (Zoom, etc. — check "share audio" when sharing a tab/screen)</span></label>
+        <label class="check" style="margin-top:0"><input type="checkbox" id="rec-cloud" disabled>
+          <span data-i18n="rec_cloud">☁️ Cloud real-time translation (OpenAI, lowest latency) — audio leaves the device</span></label>
+        <p class="muted" id="rec-cloud-hint" style="margin:2px 0 0;font-size:12px"></p>
+        <label class="check" style="margin-top:0"><input type="checkbox" id="rec-spec">
+          <span data-i18n="rec_spec">⚡ Instant preview (browser speech recognition) — leading-edge subtitle before transcription</span></label>
+        <p class="muted" id="rec-spec-hint" style="margin:2px 0 0;font-size:12px" data-i18n="rec_spec_hint">May send audio to your browser vendor (e.g. Chrome→Google). Off = fully local.</p>
         <label class="field"><span data-i18n="interval_label">Partial transcription interval</span>
           <select id="rec-interval">
-            <option value="1000" data-i18n="int_1">1s</option>
-            <option value="2000" data-i18n="int_2">2s</option>
-            <option value="3000" selected data-i18n="int_3">3s (default)</option>
+            <option value="1000" data-i18n="int_1">1s (fastest, less accurate)</option>
+            <option value="2000" selected data-i18n="int_2">2s (balanced)</option>
+            <option value="3000" data-i18n="int_3">3s (accurate)</option>
             <option value="5000" data-i18n="int_5">5s</option>
             <option value="10000" data-i18n="int_10">10s</option>
             <option value="15000" data-i18n="int_15">15s</option>
@@ -325,6 +331,13 @@
     <!-- 녹음 중 실시간 전사 (넓은 영역에 크게 표시) -->
     <div id="rec-live-wrap" hidden>
       <h2 data-i18n="live_script">Live transcript</h2>
+      <!-- 라이브 자막 표시 옵션: 자동 스크롤 / 시간 표시 -->
+      <div style="display:flex;gap:16px;flex-wrap:wrap;margin:-6px 0 8px">
+        <label class="check" style="margin:0;font-size:13px"><input type="checkbox" id="rec-autoscroll" checked>
+          <span data-i18n="autoscroll">⬇ Auto-scroll to latest</span></label>
+        <label class="check" style="margin:0;font-size:13px"><input type="checkbox" id="rec-showtime" checked>
+          <span data-i18n="showtime">🕘 Show timestamps</span></label>
+      </div>
       <!-- 녹음 중 실시간 변경 가능: 다음 청크부터 새 모델/언어 적용 -->
       <div id="rec-live-controls" style="display:flex;gap:8px;align-items:center;margin:-4px 0 12px;flex-wrap:wrap;font-size:13px">
         <span class="muted">🧠</span>
@@ -337,6 +350,11 @@
       </div>
       <div class="pane" id="rec-live"
         style="max-height:72vh;min-height:440px;font-size:16px;line-height:1.7"></div>
+      <!-- 투기적 프리뷰(리딩 엣지): 브라우저 음성인식 interim + 구절 즉답.
+           전사 완료 전 100ms대로 먼저 뜨고, 확정 전사가 오면 흐릿한 프리뷰는 사라진다. -->
+      <div id="rec-preview" hidden
+        style="margin-top:8px;padding:10px 12px;border-radius:10px;background:var(--surface-2,#f4f4f5);
+               color:var(--ink-3,#9ca3af);font-style:italic;font-size:15px;line-height:1.6;white-space:pre-line"></div>
     </div>
     <div id="detail-empty">
       <p class="muted" data-i18n="detail_empty">Select a job on the left, or upload new audio.</p>
@@ -376,8 +394,18 @@ const I18N = {
     chip_diar: "Diarization", chip_llm: "LLM summary",
     live_title: "Live recording",
     rec_sys: 'Include system audio (Zoom, etc. — check "share audio" when sharing a tab/screen)',
+    rec_cloud: "☁️ Cloud real-time translation (OpenAI, lowest latency) — audio leaves the device",
+    cloud_off: "Cloud translation unavailable (set OPENAI_API_KEY + pip install websockets). Using local.",
+    cloud_on_note: "Cloud mode: audio streams to OpenAI. Pick a translation language above.",
+    rec_spec: "⚡ Instant preview (browser speech recognition) — leading-edge subtitle before transcription",
+    rec_spec_hint: "May send audio to your browser vendor (e.g. Chrome→Google). Off = fully local.",
+    spec_unsupported: "Instant preview not supported in this browser.",
+    autoscroll: "⬇ Auto-scroll to latest",
+    showtime: "🕘 Show timestamps",
+    live_restored: "⟳ Restored live transcript from before the refresh (not a live session).",
+    clear_backup: "Clear",
     interval_label: "Partial transcription interval",
-    int_1: "1s", int_2: "2s", int_3: "3s (default)", int_5: "5s", int_10: "10s",
+    int_1: "1s (fastest, less accurate)", int_2: "2s (balanced)", int_3: "3s (accurate)", int_5: "5s", int_10: "10s",
     int_15: "15s", int_30: "30s", int_60: "60s",
     rec_start: "● Start recording", rec_stop: "■ Stop recording",
     newjob_title: "New job",
@@ -435,8 +463,18 @@ const I18N = {
     chip_diar: "화자 분리", chip_llm: "LLM 요약",
     live_title: "실시간 녹음",
     rec_sys: '시스템 오디오 포함 (Zoom 등 — 탭/화면 공유 시 "오디오 공유" 체크)',
+    rec_cloud: "☁️ 클라우드 실시간 번역 (OpenAI, 최저지연) — 음성이 외부로 나갑니다",
+    cloud_off: "클라우드 번역 사용 불가 (OPENAI_API_KEY 설정 + pip install websockets). 로컬로 동작합니다.",
+    cloud_on_note: "클라우드 모드: 음성이 OpenAI로 전송됩니다. 위에서 번역 언어를 선택하세요.",
+    rec_spec: "⚡ 즉시 프리뷰 (브라우저 음성인식) — 전사 완료 전 리딩엣지 자막",
+    rec_spec_hint: "브라우저 제공사로 음성이 전송될 수 있습니다(예: Chrome→구글). 끄면 완전 로컬.",
+    spec_unsupported: "이 브라우저는 즉시 프리뷰를 지원하지 않습니다.",
+    autoscroll: "⬇ 최신으로 자동 스크롤",
+    showtime: "🕘 시간 표시",
+    live_restored: "⟳ 새로고침 전 실시간 자막을 복원했습니다 (진행 중 세션 아님).",
+    clear_backup: "지우기",
     interval_label: "부분 전사 간격",
-    int_1: "1초", int_2: "2초", int_3: "3초 (기본)", int_5: "5초", int_10: "10초",
+    int_1: "1초 (가장 빠름·정확도↓)", int_2: "2초 (균형)", int_3: "3초 (정확)", int_5: "5초", int_10: "10초",
     int_15: "15초", int_30: "30초", int_60: "60초",
     rec_start: "● 녹음 시작", rec_stop: "■ 녹음 중지",
     newjob_title: "새 작업",
@@ -542,6 +580,14 @@ async function loadHealth() {
   ].map(([n, ok]) => `<span class="${ok ? "on" : "off"}">${ok ? "●" : "○"} ${n}</span>`).join("");
   if (!$("opt-terms").value) $("opt-terms").value = h.defaults.terms;
   if (!$("opt-sprompt").value) $("opt-sprompt").value = h.defaults.summary_prompt;
+  // 클라우드 실시간 번역 토글: 서버에 키+websockets 준비됐을 때만 활성화
+  const cloud = h.cloud_realtime || {};
+  const cb = $("rec-cloud"), hint = $("rec-cloud-hint");
+  if (cb) {
+    cb.disabled = !cloud.available;
+    if (!cloud.available) { cb.checked = false; if (hint) hint.textContent = t("cloud_off"); }
+    else if (hint) hint.textContent = "";
+  }
 }
 
 /* ── 업로드 ── */
@@ -600,11 +646,12 @@ $("upload-btn").onclick = async () => {
   }
 };
 
-let previewPoll = null;
+let previewSSE = null;
 
-// 업로드 파일을 라이브처럼 우측 넓은 영역에 전사 스트리밍
+// 업로드 파일을 라이브처럼 우측 넓은 영역에 전사 스트리밍 (SSE 푸시)
 async function previewUpload(jid) {
   if (rec) return; // 녹음 중엔 미리보기 안 함
+  clearLiveBackup();          // 복원 배너·이전 백업 제거(새 미리보기 시작)
   document.querySelector("main").classList.add("recording");
   $("detail-empty").hidden = true;
   $("detail-body").hidden = true;
@@ -612,22 +659,19 @@ async function previewUpload(jid) {
   $("rec-live-controls").style.display = "none"; // 미리보기엔 실시간 변경 숨김
   $("rec-live").innerHTML = `<p class="muted">${t("preview_start")}</p>`;
   try { await api(`/api/jobs/${jid}/live-preview`, {method: "POST"}); } catch {}
-  if (previewPoll) clearInterval(previewPoll);
-  previewPoll = setInterval(async () => {
-    try {
-      const st = await api(`/api/record/${jid}/live`);
-      if (st.lines && st.lines.length) {
-        $("rec-live").innerHTML = st.lines.map(l =>
-          `<div class="txt" style="font-size:15px;line-height:1.6;white-space:pre-line;
-            letter-spacing:-0.224px;color:var(--ink-2);margin-bottom:10px">${esc(l)}</div>`).join("");
-        $("rec-live").scrollTop = $("rec-live").scrollHeight;
-      }
-      if (st.done) {
-        clearInterval(previewPoll); previewPoll = null;
-        $("rec-live").innerHTML += `<p class="muted" style="color:#22c55e">${t("preview_done")}</p>`;
-      }
-    } catch {}
-  }, 2000);
+  if (previewSSE) { try { previewSSE.close(); } catch {} }
+  let doneShown = false;
+  const showDone = () => {
+    if (doneShown) return;
+    doneShown = true;
+    previewSSE = null;
+    $("rec-live").innerHTML += `<p class="muted" style="color:#22c55e">${t("preview_done")}</p>`;
+  };
+  // 완료는 data(st.done) 또는 서버 done 이벤트 중 먼저 오는 쪽으로 감지(멱등)
+  previewSSE = openLiveSSE(jid, (st) => {
+    renderLiveLines(st.lines, false);
+    if (st.done) { try { previewSSE && previewSSE.close(); } catch {} showDone(); }
+  }, showDone);
 }
 
 /* ── 목록/상세 ── */
@@ -654,7 +698,8 @@ async function renderDetail() {
   try { j = await api("/api/jobs/" + selected); } catch { return; }
   // 작업 선택 시 미리보기/라이브 패널 정리 (녹음 중이 아닐 때)
   if (!rec) {
-    if (previewPoll) { clearInterval(previewPoll); previewPoll = null; }
+    if (previewSSE) { try { previewSSE.close(); } catch {} previewSSE = null; }
+    { const b = $("live-restore-banner"); if (b) b.remove(); }  // 복원 배너가 남아 있으면 정리
     $("rec-live-wrap").hidden = true;
     $("rec-live-controls").style.display = "";
     document.querySelector("main").classList.remove("recording");
@@ -806,6 +851,8 @@ $("rec-test").onclick = toggleMicTest;
 $("rec-live-model").onchange = applyLiveOptions;
 $("rec-live-lang").onchange = applyLiveOptions;
 $("rec-live-interval").onchange = changeInterval;
+// 시간 표시 토글 → 현재 자막 즉시 재렌더(다음 갱신을 기다리지 않음)
+$("rec-showtime").onchange = () => { if (_lastLiveLines.length) renderLiveLines(_lastLiveLines, false); };
 // 녹음 중 새로고침/창닫기 시 경고 — 실수로 녹음이 끊기는 것 방지
 window.addEventListener("beforeunload", (e) => {
   if (rec) { e.preventDefault(); e.returnValue = ""; }
@@ -825,7 +872,10 @@ function releaseOnUnload() {
       navigator.sendBeacon(`/api/record/${rec.jobId}/stop`, blob);
     } catch {}
   }
-  // 2) 마이크/오디오 장치 즉시 해제 (OS 마이크 표시 끄기 — 브라우저 GC 에 의존하지 않음)
+  // 2) 라이브 스트림(SSE·클라우드 WS·투기 프리뷰·타이머) 일괄 정리
+  teardownRec(rec);
+  if (previewSSE) { try { previewSSE.close(); } catch {} }
+  // 3) 마이크/오디오 장치 즉시 해제 (OS 마이크 표시 끄기 — 브라우저 GC 에 의존하지 않음)
   releaseMedia(rec);
   releaseMedia(micTest);
 }
@@ -843,6 +893,11 @@ if (navigator.mediaDevices) {
 
 async function startRec() {
   if (micTest) stopMicTest(); // 테스트 중이면 먼저 정리
+  if (previewSSE) { try { previewSSE.close(); } catch {} previewSSE = null; } // 미리보기 SSE 정리(패널 충돌·누수 방지)
+  { const pv = $("rec-preview"); if (pv) { pv.hidden = true; pv.textContent = ""; } } // 이전 세션 투기 프리뷰 잔상 제거
+  $("rec-live-controls").style.display = "";       // 복원 상태였다면 컨트롤 다시 표시
+  // 주의: clearLiveBackup() 은 여기서 하지 않는다 — 아래 getUserMedia 가 실패(권한 거부 등)하면
+  // 녹음은 시작 안 됐는데 복원된 백업만 날아간다. 세션이 실제로 열린 뒤(mr.start 성공) 지운다.
   let streams = [], ctx;
   try {
     const dev = $("rec-device").value;
@@ -878,9 +933,16 @@ async function startRec() {
       if (vt) vt.onended = () => rec && stopRec(); // 공유 중단 = 녹음 종료
     }
 
+    // 클라우드 실시간 번역 모드: 토글 ON + 번역 언어 선택 시에만.
+    // 이 경우 서버 로컬 STT 는 끄고(live_stt=false) 클라우드 WS 로 자막을 받는다.
+    // (녹음 webm 은 계속 쌓여 종료 시 로컬 오프라인 파이프라인도 그대로 사용 가능)
+    const cloudMode = $("rec-cloud").checked && !$("rec-cloud").disabled
+      && ["bilingual", "ko2en", "en2ko"].includes($("rec-lang").value);
+    const recOpts = gatherOptions();
+    if (cloudMode) recOpts.live_stt = false;
     const job = await api("/api/record/start", {
       method: "POST", headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({options: gatherOptions()})});
+      body: JSON.stringify({options: recOpts})});
 
     const mime = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
       ? "audio/webm;codecs=opus" : "audio/webm";
@@ -899,6 +961,7 @@ async function startRec() {
     const interval = +$("rec-interval").value || 3000;
     // 타임슬라이스 없이 시작하고 타이머로 requestData() 호출 → 간격을 녹음 중에도 변경 가능
     mr.start();
+    clearLiveBackup();   // 세션이 실제로 열렸으니 이제 복원 배너·이전 백업 제거(마이크 실패 시엔 보존됨)
     rec.chunkTimer = setInterval(() => {
       if (rec && rec.mr.state === "recording") rec.mr.requestData();
     }, interval);
@@ -918,7 +981,40 @@ async function startRec() {
       $("rec-status").textContent =
         `● ${t("recording")} ${Math.floor(s/60)}:${String(s%60).padStart(2,"0")}`;
     }, 1000);
-    rec.liveInt = setInterval(pollLive, 3000);
+    // 로컬 자막 구독: SSE 우선, 미지원 브라우저면 3초 폴링 폴백
+    const openLocalLive = () => {
+      if (!rec) return;
+      if (window.EventSource) {
+        rec.sse = openLiveSSE(job.id, (st) => {
+          renderLiveLines(st.lines, st.busy);
+          if (st.error) $("rec-status").textContent = t("partial_err") + st.error;
+        });
+      } else {
+        rec.liveInt = setInterval(pollLive, 3000);
+      }
+    };
+    if (cloudMode) {
+      if ($("rec-cloud-hint")) $("rec-cloud-hint").textContent = t("cloud_on_note");
+      // 클라우드 실패(예외·WS 에러) 시 로컬 자막으로 폴백: 서버 로컬 STT 재개 + 구독
+      const fallbackLocal = async () => {
+        if (!rec || rec.sse || rec.liveInt) return;   // 이미 폴백함
+        try {
+          await api(`/api/jobs/${job.id}/options`, {method: "POST",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({live_stt: true})});
+        } catch {}
+        openLocalLive();
+      };
+      try { rec.cloud = await startCloudRealtime(ctx, dest, $("rec-lang").value, fallbackLocal); }
+      catch (e) { $("rec-status").textContent = "☁️ " + e.message; await fallbackLocal(); }
+    } else {
+      openLocalLive();
+    }
+    // 투기적 프리뷰(옵트인): 로컬 모드에서 리딩엣지 자막. 클라우드는 자체 원문 스트림이 있어 제외.
+    // 프리뷰 실패가 진행 중인 녹음을 절대 무너뜨리지 않게 격리(생성자 throw 등).
+    if (!cloudMode && $("rec-spec").checked) {
+      try { startSpeculativePreview(); } catch (e) { console.warn("spec preview failed", e); }
+    }
     startMeter(rec);
   } catch (e) {
     streams.forEach(s => s.getTracks().forEach(t2 => t2.stop()));
@@ -1070,17 +1166,303 @@ async function sendChunk(jid, blob) {
   catch (e) { console.error("chunk upload failed", e); }
 }
 
-async function pollLive() {
+// ── 라이브 렌더링 (SSE·클라우드 공용) ────────────────────────────
+// 구조화 줄 레코드({ts,text} 또는 {ts,src,tgt}) → 표시 문자열(JS 측 단일 정의).
+// 서버 _line_to_text 와 같은 모양. 시간 표시는 showTime 인자로 제어(정규식 되파싱 없음).
+function fmtLine(l, showTime) {
+  const ts = (showTime && l.ts) ? `[${l.ts}]` : "";
+  if (l.src !== undefined) {                       // 번역 줄
+    const tgt = (l.tgt === null || l.tgt === undefined) ? "…" : l.tgt;
+    return (ts ? ts + "\n" : "") + "🗣 " + l.src + "\n🌐 " + tgt;
+  }
+  const body = l.text || "";
+  return ts ? (ts + " " + body) : body;
+}
+
+let _lastLiveLines = [];
+function renderLiveLines(lines, busy) {
+  const el = $("rec-live");
+  if (!el || !lines || !lines.length) return;
+  _lastLiveLines = lines;          // 토글 즉시 반영용 캐시(구조화 레코드)
+  const showTime = !($("rec-showtime") && !$("rec-showtime").checked);
+  el.innerHTML = lines.map(l =>
+    `<div class="txt" style="font-size:15px;line-height:1.6;letter-spacing:-0.224px;
+      white-space:pre-line;color:var(--ink-2);margin-bottom:10px">${esc(fmtLine(l, showTime))}</div>`).join("")
+    + (busy ? `<p class="muted">${t("transcribing")}</p>` : "");
+  // 자동 스크롤은 체크박스가 켜졌을 때만(끄면 사용자가 위로 올려 읽어도 끌려가지 않음)
+  const as = $("rec-autoscroll");
+  if (!as || as.checked) el.scrollTop = el.scrollHeight;
+  // 새로고침 대비 백업: 라이브 세션(녹음·미리보기) 중에만. 복원 렌더는 백업 안 함.
+  if (rec || previewSSE) saveLiveBackup(lines);
+}
+
+// ── 라이브 자막 새로고침 백업 (co-translator localStorage 패턴: 디바운스 + max-interval) ──
+// 녹음/미리보기 중 자막을 디바운스(1.5s)로 저장하고 5초마다는 강제 저장한다. 새로고침·크래시
+// 후 다음 로드에서 복원 배너로 되살린다. 갱신이 1.5초보다 빠르게 계속 오면(짧은 청크·클라우드
+// 부분 갱신) 디바운스가 계속 리셋돼 실질 저장은 max-interval(5초)마다 → 최악 ~5초까지 잃을 수 있다.
+const _LIVE_BACKUP_KEY = "recoder-live-backup";
+const _liveBackup = {timer: null, lastWrite: 0};
+function saveLiveBackup(lines) {
+  if (!lines || !lines.length) return;
+  const write = () => {
+    _liveBackup.lastWrite = Date.now();
+    try {
+      localStorage.setItem(_LIVE_BACKUP_KEY,
+        JSON.stringify({lines: lines.slice(-400), ts: Date.now()}));
+    } catch {}   // 용량 초과 등은 best-effort
+  };
+  if (_liveBackup.timer) { clearTimeout(_liveBackup.timer); _liveBackup.timer = null; }
+  if (Date.now() - _liveBackup.lastWrite >= 5000) { write(); return; }  // max-interval
+  _liveBackup.timer = setTimeout(write, 1500);                          // debounce
+}
+function readLiveBackup() {
+  try {
+    const raw = localStorage.getItem(_LIVE_BACKUP_KEY);
+    if (!raw) return null;
+    const p = JSON.parse(raw);
+    return (p && Array.isArray(p.lines) && p.lines.length) ? p : null;
+  } catch { return null; }
+}
+function clearLiveBackup() {
+  if (_liveBackup.timer) { clearTimeout(_liveBackup.timer); _liveBackup.timer = null; }
+  _liveBackup.lastWrite = 0;   // 다음 세션 첫 저장이 max-interval 분기로 즉시 쓰이게
+  try { localStorage.removeItem(_LIVE_BACKUP_KEY); } catch {}
+  const b = $("live-restore-banner"); if (b) b.remove();
+}
+function restoreLiveBackupIfAny() {
+  if (rec) return;                       // 녹음 중이면 복원 안 함
+  const bk = readLiveBackup();
+  if (!bk) return;
+  document.querySelector("main").classList.add("recording");
+  $("detail-empty").hidden = true; $("detail-body").hidden = true;
+  $("rec-live-wrap").hidden = false;
+  $("rec-live-controls").style.display = "none";   // 복원본은 라이브 아님
+  renderLiveLines(bk.lines, false);
+  if (!$("live-restore-banner")) {
+    const banner = document.createElement("div");
+    banner.id = "live-restore-banner";
+    banner.style.cssText = "margin:0 0 8px;padding:8px 12px;border-radius:10px;" +
+      "background:#fef3c7;color:#92400e;font-size:13px;display:flex;gap:10px;" +
+      "align-items:center;justify-content:space-between";
+    const span = document.createElement("span");
+    span.textContent = t("live_restored");
+    const btn = document.createElement("button");
+    btn.className = "btn"; btn.style.cssText = "font-size:12px;padding:3px 10px";
+    btn.textContent = t("clear_backup");
+    btn.onclick = () => {
+      clearLiveBackup();
+      $("rec-live-wrap").hidden = true;
+      $("rec-live-controls").style.display = "";
+      document.querySelector("main").classList.remove("recording");
+      if ($("detail-body").hidden) $("detail-empty").hidden = false;
+    };
+    banner.appendChild(span); banner.appendChild(btn);
+    $("rec-live-wrap").insertBefore(banner, $("rec-live"));
+  }
+}
+
+// SSE: 상태 변경 즉시 수신(3초 폴링 대체). onState(state) 콜백, onDone 은 서버 종료 이벤트.
+function openLiveSSE(jid, onState, onDone) {
+  const es = new EventSource(`/api/record/${jid}/live/stream`);
+  es.onmessage = (e) => {
+    if (!e.data) return;
+    try { onState(JSON.parse(e.data)); } catch {}
+  };
+  es.addEventListener("done", () => { es.close(); if (onDone) try { onDone(); } catch {} });
+  return es;   // onerror 는 브라우저가 자동 재연결 → 별도 처리 불필요
+}
+
+// ── 클라우드 실시간 번역 (옵션, co-translator 구조: PCM24k → 서버 → OpenAI) ──
+const _CLOUD_WORKLET = `
+class PCMDown extends AudioWorkletProcessor {
+  constructor(o){ super(); this.tr=(o.processorOptions&&o.processorOptions.targetRate)||24000;
+    this.ratio=sampleRate/this.tr; this.acc=0; }
+  process(inputs){
+    const ch = inputs[0] && inputs[0][0];
+    if(!ch) return true;
+    const out=[];
+    for(let i=0;i<ch.length;i++){ this.acc+=1;
+      while(this.acc>=this.ratio){ this.acc-=this.ratio;   // ratio<1(저샘플레이트)면 업샘플
+        let s=Math.max(-1,Math.min(1,ch[i])); out.push(s<0? s*0x8000 : s*0x7FFF); } }
+    if(out.length){ const b=new Int16Array(out); this.port.postMessage(b.buffer,[b.buffer]); }
+    return true;
+  }
+}
+registerProcessor("pcm-downsampler", PCMDown);`;
+
+function _b64FromBuf(buf) {
+  const bytes = new Uint8Array(buf); let bin = ""; const C = 0x8000;
+  for (let i = 0; i < bytes.length; i += C)
+    bin += String.fromCharCode.apply(null, bytes.subarray(i, i + C));
+  return btoa(bin);
+}
+
+async function startCloudRealtime(ctx, dest, lang, onError) {
+  const target = lang === "ko2en" ? "en" : lang === "en2ko" ? "ko"
+    : (LANG === "ko" ? "en" : "ko");                 // bilingual: UI 반대편(휴리스틱)
+  const url = URL.createObjectURL(new Blob([_CLOUD_WORKLET], {type: "application/javascript"}));
+  try { await ctx.audioWorklet.addModule(url); }
+  finally { URL.revokeObjectURL(url); }              // 등록 후 blob URL 회수(누수 방지)
+  const node = new AudioWorkletNode(ctx, "pcm-downsampler",
+    {processorOptions: {targetRate: 24000}});
+  const mixSrc = ctx.createMediaStreamSource(dest.stream);
+  mixSrc.connect(node);                              // 재생 출력엔 연결 안 함(무음)
+  const proto = location.protocol === "https:" ? "wss:" : "ws:";
+  const ws = new WebSocket(`${proto}//${location.host}/api/realtime/translate?target=${target}`);
+  const S = {stopped: false, src: "", tgt: "", failed: false};
+  const fail = (msg) => {
+    if (S.failed || S.stopped) return;
+    S.failed = true;
+    $("rec-status").textContent = "☁️ " + msg;
+    try { onError && onError(); } catch {}           // 로컬 자막으로 폴백
+  };
+  node.port.onmessage = (e) => {
+    if (S.stopped || ws.readyState !== 1) return;
+    ws.send(JSON.stringify({type: "audio", data: _b64FromBuf(e.data)}));
+  };
+  ws.onmessage = (e) => {
+    try {
+      const m = JSON.parse(e.data);
+      if (m.type === "target") S.tgt = m.text;
+      else if (m.type === "source") S.src = m.text;
+      else if (m.type === "error") { fail(m.message); return; }
+      else return;
+      renderLiveLines([{src: S.src, tgt: S.tgt}], false);   // 구조화 레코드(ts 없음)
+    } catch {}
+  };
+  ws.onerror = () => fail(t("cloud_off"));
+  return {
+    stop() {
+      S.stopped = true;
+      try { ws.send(JSON.stringify({type: "stop"})); } catch {}
+      try { ws.close(); } catch {}
+      try { node.disconnect(); mixSrc.disconnect(); } catch {}
+    }
+  };
+}
+
+// ── 투기적 프리뷰 (옵트인): 브라우저 음성인식 interim + 구절 룩업 즉답 ──
+// co-translator 의 speechPreview.ts + phrasePreview.ts 이식. 전사 완료(로컬 1~2초) 전
+// 100ms대로 리딩엣지 자막을 먼저 보여주고, 확정 전사가 오면 흐릿한 프리뷰는 사라진다.
+// 주의: 브라우저 음성인식은 Chrome 등에서 음성을 제공사로 보낼 수 있어 옵트인이다.
+const _PHRASE_PAIRS = [
+  ["hello","안녕하세요"],["hi","안녕하세요"],["thank you","감사합니다"],["thanks","고마워요"],
+  ["good morning","좋은 아침입니다"],["yes","네"],["no","아니요"],["okay","알겠습니다"],
+  ["how are you","어떻게 지내세요"],["nice to meet you","반갑습니다"],["one moment","잠시만요"],
+  ["let's start","시작하겠습니다"],["let's begin","시작하겠습니다"],
+  ["안녕하세요","hello"],["고마워요","thank you"],["감사합니다","thank you"],["네","yes"],
+  ["아니요","no"],["알겠습니다","okay"],["좋은 아침입니다","good morning"],
+  ["어떻게 지내세요","how are you"],["반갑습니다","nice to meet you"],["잠시만요","one moment"],
+  ["시작하겠습니다","let's start"]
+];
+function _normPhrase(s) {
+  return s.toLocaleLowerCase().replace(/[.,!?;:"'’“”()]/g, "").replace(/\s+/g, " ").trim();
+}
+function _hasHangul(s) { return /[가-힣]/.test(s); }
+function translateKnownPhrase(text, target) {   // target: 'en'|'ko' → 즉답 번역 or null
+  if (target !== "en" && target !== "ko") return null;
+  const n = _normPhrase(text);
+  for (const [src, tgt] of _PHRASE_PAIRS) {
+    const ns = _normPhrase(src);
+    if (ns !== n) continue;             // 완전일치만 즉답(접두 매칭은 긴 발화를 오라벨)
+    if (target === "en" && _hasHangul(tgt)) continue;
+    if (target === "ko" && !_hasHangul(tgt)) continue;
+    return tgt;
+  }
+  return null;
+}
+
+function createSpeechPreview(langCode, onText) {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) return null;
+  const recog = new SR();
+  let stopped = false, restarts = 0;
+  recog.continuous = true;
+  recog.interimResults = true;
+  recog.lang = langCode || navigator.language || "en-US";
+  recog.onresult = (event) => {
+    if (stopped) return;              // stop 후 도착하는 final 결과 무시(잔상·고아타이머 방지)
+    let interim = "", finalPiece = "";
+    for (let i = event.resultIndex; i < event.results.length; i++) {
+      const r = event.results[i];
+      const tr = ((r[0] && r[0].transcript) || "").trim();
+      if (!tr) continue;
+      if (r.isFinal) finalPiece = tr;
+      else interim = interim ? interim + " " + tr : tr;
+    }
+    const cur = interim || finalPiece;
+    if (cur) { restarts = 0; onText(cur, !interim); }   // 리딩엣지(interim 우선), 성공 시 카운터 리셋
+  };
+  recog.onerror = (e) => {            // 치명 에러(권한 거부 등)는 자동 재시작 중단(폭주 방지)
+    const err = e && e.error;
+    if (err === "not-allowed" || err === "service-not-allowed") stopped = true;
+  };
+  recog.onend = () => {               // 세션 유지용 자동 재시작 — 단, 결과 없는 폭주는 캡·백오프
+    if (stopped) return;
+    if (++restarts > 20) { stopped = true; return; }
+    setTimeout(() => { if (!stopped) { try { recog.start(); } catch { stopped = true; } } }, 250);
+  };
+  try { recog.start(); } catch { return null; }
+  return { stop() { stopped = true; try { recog.stop(); } catch {} } };
+}
+
+function startSpeculativePreview() {
+  const lang = $("rec-lang").value;
+  const srcCode = (lang === "en" || lang === "en2ko") ? "en-US"
+    : (lang === "ko" || lang === "ko2en") ? "ko-KR"
+    : (navigator.language || "en-US");     // bilingual/auto: 브라우저 기본
+  const modes = ["bilingual", "ko2en", "en2ko"];
+  const fixedTgt = lang === "ko2en" ? "en" : lang === "en2ko" ? "ko" : null;
+  const pv = $("rec-preview");
+  const sp = createSpeechPreview(srcCode, (text, final) => {
+    if (rec && rec.specTimer) { clearTimeout(rec.specTimer); rec.specTimer = null; }
+    let line = "⚡ " + text;
+    if (modes.includes(lang)) {           // 번역 모드: 흔한 구절이면 즉답 번역 병기
+      const target = fixedTgt || (_hasHangul(text) ? "en" : "ko");
+      const instant = translateKnownPhrase(text, target);
+      if (instant) line += "\n🌐 " + instant;
+    }
+    pv.textContent = line;
+    pv.hidden = false;
+    // 발화 종료 1.8초 후 흐릿한 프리뷰 자동 소거. 타이머는 rec 에 걸어 정지 시 함께 정리.
+    if (final && rec) rec.specTimer = setTimeout(() => {
+      pv.hidden = true; pv.textContent = "";
+    }, 1800);
+  });
+  if (!sp) {   // 미지원 브라우저
+    if ($("rec-spec-hint")) $("rec-spec-hint").textContent = t("spec_unsupported");
+    return;
+  }
+  if (rec) rec.spec = sp; else sp.stop();   // rec 유실 시 인식기 방치 방지
+}
+
+function stopSpeculativePreview(r) {
+  if (r) {
+    if (r.spec) { try { r.spec.stop(); } catch {} r.spec = null; }
+    if (r.specTimer) { clearTimeout(r.specTimer); r.specTimer = null; }
+  }
+  const pv = $("rec-preview");
+  if (pv) { pv.hidden = true; pv.textContent = ""; }
+}
+
+// 라이브 스트림 핸들(SSE·클라우드 WS·투기 프리뷰·타이머·RAF) 멱등 정리 — 모든 종료 경로 공용.
+// (마이크/오디오 장치 해제는 releaseMedia 가 담당 — 역할 분리)
+function teardownRec(r) {
+  if (!r) return;
+  if (r.sse) { try { r.sse.close(); } catch {} r.sse = null; }
+  if (r.cloud) { try { r.cloud.stop(); } catch {} r.cloud = null; }
+  stopSpeculativePreview(r);                    // r.spec + r.specTimer + 프리뷰 요소
+  for (const k of ["timerInt", "liveInt", "chunkTimer"]) {
+    if (r[k]) { clearInterval(r[k]); r[k] = null; }
+  }
+  if (r.meterRaf) { cancelAnimationFrame(r.meterRaf); r.meterRaf = null; }
+}
+
+async function pollLive() {   // 폴백(SSE 미지원 환경) — 기본 경로는 openLiveSSE
   if (!rec) return;
   try {
     const st = await api(`/api/record/${rec.jobId}/live`);
-    if (st.lines.length) {
-      $("rec-live").innerHTML = st.lines.map(l =>
-        `<div class="txt" style="font-size:15px;line-height:1.6;letter-spacing:-0.224px;
-          white-space:pre-line;color:var(--ink-2);margin-bottom:10px">${esc(l)}</div>`).join("")
-        + (st.busy ? `<p class="muted">${t("transcribing")}</p>` : "");
-      $("rec-live").scrollTop = $("rec-live").scrollHeight;
-    }
+    renderLiveLines(st.lines, st.busy);
     if (st.error) $("rec-status").textContent = t("partial_err") + st.error;
   } catch {}
 }
@@ -1092,9 +1474,7 @@ function stopRec() {
 
 async function finishRec() {
   const r = rec; rec = null;
-  clearInterval(r.timerInt); clearInterval(r.liveInt);
-  if (r.chunkTimer) clearInterval(r.chunkTimer);
-  if (r.meterRaf) cancelAnimationFrame(r.meterRaf);
+  teardownRec(r);                 // SSE·클라우드·투기프리뷰·타이머·RAF 일괄 정리(멱등)
   $("rec-meter").hidden = true;
   r.streams.forEach(s => s.getTracks().forEach(t2 => t2.stop()));
   r.ctx.close();
@@ -1104,6 +1484,7 @@ async function finishRec() {
       method: "POST", headers: {"Content-Type": "application/json"},
       body: JSON.stringify({autostart: $("opt-auto").checked})});
     $("rec-status").textContent = t("rec_done");
+    clearLiveBackup();          // 정상 종료 — 결과가 서버에 저장됐으니 백업 불필요
     select(job.id);
   } catch (e) {
     $("rec-status").textContent = t("stop_fail2") + e.message;
@@ -1124,6 +1505,7 @@ applyI18n();
 loadHealth();
 refresh();
 populateDevices();
+restoreLiveBackupIfAny();   // 새로고침 전 라이브 자막이 있으면 복원 배너로 되살림
 </script>
 </body>
 </html>

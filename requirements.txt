@@ -7,3 +7,5 @@ mlx-lm
 pyannote.audio
 torch
 torchaudio
+# 클라우드 실시간 번역(옵션, co-translator 구조)용 — 없으면 로컬로 자동 폴백
+websockets

@@ -43,11 +43,18 @@ def _qwen_session(repo: str):
     return s
 
 
-# 번역/자동 모드는 전사 시 언어 자동 감지
-_AUTO_MODES = ("auto", "bilingual", "ko2en", "en2ko")
+# 자동 감지가 필요한 모드: 진짜 자동 + 양방향 병기(원문 언어 미정)만.
+# 방향 모드(ko2en·en2ko)는 소스 언어가 정해져 있으므로 자동 감지로 두면 안 된다 —
+# 짧은 창에서 auto-detect가 오판해 한국어를 로마자로 오전사("Månd deung hanbom")한다.
+_AUTO_MODES = ("auto", "bilingual")
+_MODE_SRC_LANG = {"ko2en": "ko", "en2ko": "en"}   # 방향 모드 → 소스(전사) 언어 고정
+# 라이브 번역 UI 모드(오프라인 파이프라인엔 번역 의미 없음 — 정규화 대상)
+_TRANSLATE_UI_MODES = ("bilingual", "ko2en", "en2ko")
 
 
 def _whisper_lang(language):
+    if language in _MODE_SRC_LANG:      # 방향 모드: 소스 언어를 whisper 에 지정
+        return _MODE_SRC_LANG[language]
     return None if language in _AUTO_MODES else (language or "ko")
 
 
@@ -57,8 +64,12 @@ OLLAMA_URL = "http://localhost:11434/api/generate"
 _CJK = re.compile(r"[一-鿿㐀-䶿]")  # 한국어 줄에 섞이는 중국어 한자 제거용
 
 
+def is_korean(text: str) -> bool:
+    return bool(re.search(r"[가-힣]", text or ""))
+
+
 def _src_lang(text: str) -> str:
-    return "Korean" if re.search(r"[가-힣]", text) else "English"
+    return "Korean" if is_korean(text) else "English"
 
 
 def _ollama_translate(text: str, src: str, tgt: str) -> str:
@@ -76,6 +87,59 @@ def _ollama_translate(text: str, src: str, tgt: str) -> str:
         OLLAMA_URL, data=data, headers={"Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=60) as r:
         return json.loads(r.read()).get("response", "").strip()
+
+
+def _ollama_translate_stream(text: str, tgt: str, on_delta) -> str:
+    """Ollama 스트리밍 번역: 토큰이 오는 대로 on_delta(누적문자열) 호출, 최종 반환."""
+    data = json.dumps({
+        "model": TRANS_MODEL,
+        "prompt": (f"You are a translation engine. Return only the {tgt} translation "
+                   f"of the input, nothing else. No options, no explanation.\n"
+                   f"Input: {text}"),
+        "stream": True,
+        "options": {"temperature": 0},
+        "keep_alive": "30m",
+    }).encode()
+    req = urllib.request.Request(
+        OLLAMA_URL, data=data, headers={"Content-Type": "application/json"})
+    acc = []
+    with urllib.request.urlopen(req, timeout=60) as r:
+        for raw in r:                       # NDJSON: 한 줄에 하나의 JSON
+            raw = raw.strip()
+            if not raw:
+                continue
+            try:
+                obj = json.loads(raw)
+            except ValueError:
+                continue
+            piece = obj.get("response", "")
+            if piece:
+                acc.append(piece)
+                try:
+                    on_delta("".join(acc).strip())
+                except Exception:
+                    pass
+            if obj.get("done"):
+                break
+    return "".join(acc).strip()
+
+
+def translate_to_stream(text: str, target: str, on_delta) -> str:
+    """문장을 target('ko'|'en')으로 스트리밍 번역(로컬 Ollama). 실패/동일언어면 원문."""
+    text = (text or "").strip()
+    if not text:
+        return ""
+    tgt = "Korean" if target == "ko" else "English"
+    if _src_lang(text) == tgt:
+        return text
+    try:
+        out = _ollama_translate_stream(text, tgt, on_delta)
+        if target == "ko":
+            out = _CJK.sub("", out)
+        return out or text
+    except Exception:
+        # 스트리밍 실패 시 비스트리밍 1회 폴백
+        return translate_to(text, target)
 
 
 def translate_to(text: str, target: str) -> str:
@@ -125,7 +189,10 @@ def transcribe(audio_path, *, model=None, language="ko",
     """
     if is_qwen(model):
         repo = QWEN_REPOS.get(str(model).lower(), QWEN_REPOS["qwen3-asr-0.6b"])
-        lang = None if (language is None or language in _AUTO_MODES) else _QWEN_LANG.get(language, "Korean")
+        # 방향 모드는 소스 언어 고정(ko2en→Korean, en2ko→English), auto/bilingual만 감지.
+        # 매핑에 없는 언어는 강제 Korean 대신 자동감지(None) — whisper 경로와 일관.
+        wl = _MODE_SRC_LANG.get(language, language)
+        lang = None if (wl is None or wl in _AUTO_MODES) else _QWEN_LANG.get(wl)
 
         def _run():
             return _qwen_session(repo).transcribe(

@@ -178,6 +178,13 @@ def step_transcribe(job_dir: Path, opts: dict, log, progress=_noop_progress):
     from . import stt
 
     model = opts.get("whisper_model") or DEFAULT_OPTIONS["whisper_model"]
+    # 라이브 번역 모드(bilingual/ko2en/en2ko)가 UI 단일 언어 컨트롤을 통해 오프라인 업로드
+    # 잡에도 실려 올 수 있다. 오프라인은 번역을 하지 않고 전체 파일을 한 번에 전사하므로,
+    # 짧은 창 오판을 막으려던 방향-언어 고정(라이브 전용)이 오히려 잘못된 파일에 언어를
+    # 강제할 수 있다. 오프라인에서는 번역 모드를 자동감지로 정규화한다.
+    lang = opts.get("language") or "ko"
+    if lang in stt._TRANSLATE_UI_MODES:
+        lang = "auto"
     engine = "Qwen3-ASR" if stt.is_qwen(model) else "mlx-whisper"
     log(f"{engine} 전사 시작 (GPU, model={model})")
     log("※ 첫 실행은 모델 다운로드 때문에 오래 걸릴 수 있습니다")
@@ -191,7 +198,7 @@ def step_transcribe(job_dir: Path, opts: dict, log, progress=_noop_progress):
         res = stt.transcribe(
             wav,
             model=model,
-            language=opts.get("language") or "ko",
+            language=lang,
             initial_prompt=opts.get("terms"),
             word_timestamps=True,
         )

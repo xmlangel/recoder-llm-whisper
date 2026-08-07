@@ -21,7 +21,7 @@ STEP_LABELS = {
 }
 
 DEFAULT_OPTIONS = {
-    "whisper_model": "mlx-community/whisper-large-v3-turbo",
+    "whisper_model": "qwen3-asr-0.6b",  # 한국어 최적화(한·중·일 특화) + 경량·저지연
     "language": "ko",
     "num_speakers": None,
     "terms": ("Apache AGE, AgensGraph, AgensSQL, PostgreSQL, openCypher, "

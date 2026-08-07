@@ -247,8 +247,9 @@
         <label class="field"><span data-i18n="interval_label">Partial transcription interval</span>
           <select id="rec-interval">
             <option value="1000" data-i18n="int_1">1s</option>
+            <option value="1500" selected data-i18n="int_1_5">1.5s (default)</option>
             <option value="2000" data-i18n="int_2">2s</option>
-            <option value="3000" selected data-i18n="int_3">3s (default)</option>
+            <option value="3000" data-i18n="int_3">3s</option>
             <option value="5000" data-i18n="int_5">5s</option>
             <option value="10000" data-i18n="int_10">10s</option>
             <option value="15000" data-i18n="int_15">15s</option>
@@ -283,9 +284,9 @@
         </label>
         <label class="field"><span data-i18n="wmodel_label">Transcription model</span>
           <select id="opt-wmodel">
-            <option value="qwen3-asr-0.6b" data-i18n="wmodel_qwen06">Qwen3-ASR 0.6B (Korean ⭐)</option>
+            <option value="qwen3-asr-0.6b" selected data-i18n="wmodel_qwen06">Qwen3-ASR 0.6B (Korean ⭐)</option>
             <option value="qwen3-asr-1.7b" data-i18n="wmodel_qwen17">Qwen3-ASR 1.7B (Korean, best)</option>
-            <option value="mlx-community/whisper-large-v3-turbo" selected data-i18n="wmodel_turbo">Whisper large-v3-turbo (fast)</option>
+            <option value="mlx-community/whisper-large-v3-turbo" data-i18n="wmodel_turbo">Whisper large-v3-turbo (fast)</option>
             <option value="mlx-community/whisper-large-v3-mlx" data-i18n="wmodel_v3">Whisper large-v3 (accuracy)</option>
           </select>
         </label>
@@ -378,7 +379,7 @@ const I18N = {
     live_title: "Live recording",
     rec_sys: 'Include system audio (Zoom, etc. — check "share audio" when sharing a tab/screen)',
     interval_label: "Partial transcription interval",
-    int_1: "1s", int_2: "2s", int_3: "3s (default)", int_5: "5s", int_10: "10s",
+    int_1: "1s", int_1_5: "1.5s (default)", int_2: "2s", int_3: "3s", int_5: "5s", int_10: "10s",
     int_15: "15s", int_30: "30s", int_60: "60s",
     rec_start: "● Start recording", rec_stop: "■ Stop recording",
     newjob_title: "New job",
@@ -437,7 +438,7 @@ const I18N = {
     live_title: "실시간 녹음",
     rec_sys: '시스템 오디오 포함 (Zoom 등 — 탭/화면 공유 시 "오디오 공유" 체크)',
     interval_label: "부분 전사 간격",
-    int_1: "1초", int_2: "2초", int_3: "3초 (기본)", int_5: "5초", int_10: "10초",
+    int_1: "1초", int_1_5: "1.5초 (기본)", int_2: "2초", int_3: "3초", int_5: "5초", int_10: "10초",
     int_15: "15초", int_30: "30초", int_60: "60초",
     rec_start: "● 녹음 시작", rec_stop: "■ 녹음 중지",
     newjob_title: "새 작업",
@@ -628,7 +629,7 @@ async function previewUpload(jid) {
         $("rec-live").innerHTML += `<p class="muted" style="color:#22c55e">${t("preview_done")}</p>`;
       }
     } catch {}
-  }, 2000);
+  }, 1000);
 }
 
 /* ── 목록/상세 ── */
@@ -852,17 +853,21 @@ async function startRec() {
     streams.push(mic);
     populateDevices(); // 권한 후 라벨 갱신
     ctx = new AudioContext();
-    // await getUserMedia 이후 생성된 AudioContext 는 Chrome autoplay 정책상
-    // suspended 로 시작 → MediaStreamDestination 이 무음을 출력한다. 반드시 resume.
     if (ctx.state === "suspended") await ctx.resume();
-    const dest = ctx.createMediaStreamDestination();
     const analyser = ctx.createAnalyser();
     analyser.fftSize = 2048;
     const micSrc = ctx.createMediaStreamSource(mic);
-    micSrc.connect(dest);
-    micSrc.connect(analyser); // 레벨 미터용 (ctx.destination 에는 연결 안 함 = 에코 없음)
+    micSrc.connect(analyser); // 레벨 미터용 (destination 에 연결 안 함 = 에코 없음)
+
+    // 기본: 마이크 원본 스트림을 그대로 녹음한다.
+    // AudioContext→MediaStreamDestination 우회 경로는 ctx 가 suspended 로 남으면
+    // 무음(-91dB)을 출력하는 실패 모드가 있어, 마이크 전용 녹음에서는 우회하지 않는다.
+    let recordStream = mic;
 
     if ($("rec-sys").checked) {
+      // 마이크 + 시스템 오디오를 합쳐야 하므로 이때만 믹싱 그래프(dest) 사용
+      const dest = ctx.createMediaStreamDestination();
+      micSrc.connect(dest);
       // systemAudio:"include" → 지원 브라우저에서 '시스템 오디오 공유' 토글 기본 ON 유도
       const disp = await navigator.mediaDevices.getDisplayMedia(
         {video: true, audio: true, systemAudio: "include"});
@@ -877,6 +882,7 @@ async function startRec() {
       }
       const vt = disp.getVideoTracks()[0];
       if (vt) vt.onended = () => rec && stopRec(); // 공유 중단 = 녹음 종료
+      recordStream = dest.stream; // 합친 스트림을 녹음
     }
 
     const job = await api("/api/record/start", {
@@ -885,7 +891,7 @@ async function startRec() {
 
     const mime = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
       ? "audio/webm;codecs=opus" : "audio/webm";
-    const mr = new MediaRecorder(dest.stream, {mimeType: mime});
+    const mr = new MediaRecorder(recordStream, {mimeType: mime});
     rec = {mr, jobId: job.id, ctx, streams, analyser, meterRaf: null,
            pending: Promise.resolve(),
            t0: Date.now(), timerInt: null, liveInt: null, chunkTimer: null};
@@ -919,7 +925,7 @@ async function startRec() {
       $("rec-status").textContent =
         `● ${t("recording")} ${Math.floor(s/60)}:${String(s%60).padStart(2,"0")}`;
     }, 1000);
-    rec.liveInt = setInterval(pollLive, 3000);
+    rec.liveInt = setInterval(pollLive, 1000);
     startMeter(rec);
   } catch (e) {
     streams.forEach(s => s.getTracks().forEach(t2 => t2.stop()));
